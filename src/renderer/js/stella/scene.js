@@ -158,8 +158,9 @@ const progress = (clock, name) =>
 
 // Away mode (put away, resting in the corner): `curl` 0 awake … 1 a closed bud, `stretch` 0..1 her sleepy
 // stretch (half-opens the bud), `warm` 0..1 waiting on a permission (gold ring, quicker breath).
+// Waking up (wake.js): `wake` is the intro's look at this moment, null the rest of the time.
 export function buildScene({s, t, clock, blend, idle, motions = {}, aim = null, reduced = false, fold = 0, trailAngle = null,
-  curl = 0, stretch = 0, warm = 0}) {
+  curl = 0, stretch = 0, warm = 0, wake = null}) {
   const b = blend || {}, mo = motions || {};
   const listen = b.listen || 0, think = b.think || 0, rest = b.rest || 0;
   const E = (b.speak || 0) * (b.level || 0);
@@ -185,7 +186,7 @@ export function buildScene({s, t, clock, blend, idle, motions = {}, aim = null, 
   const jit = 2 * glitch * live;
   const cx = s / 2 + jit * noise1(t * 41), cy = s / 2 + jit * noise1(t * 37 + 5);
 
-  const swayOff = clock.swayOff || 0;
+  const swayOff = (clock.swayOff || 0) + (wake ? wake.spin : 0);   // waking: her spin's extra push
   const music = 1 + 0.08 * Math.sin(clock.music || 0) * env(mo, 'musicPulse');
   const fl = env(mo, 'flare'), fo = env(mo, 'fold');
 
@@ -225,6 +226,10 @@ export function buildScene({s, t, clock, blend, idle, motions = {}, aim = null, 
   });
   if (cu > 0) for (const x of sticks) x.rOut *= lerp(1, 0.7, cu);
   for (const x of [...blades, ...sticks]) x.rOut = lerp(x.rOut, x.rIn, f);
+  if (wake) { // waking: they shoot out from the ring, LEDs blinking on blade, stick, blade, stick…
+    blades.forEach((x, k) => { x.rOut = lerp(x.rIn, x.rOut, wake.grow); x.alpha *= wake.leds[2 * k] ?? 1; });
+    sticks.forEach((x, k) => { x.rOut = lerp(x.rIn, x.rOut, wake.grow); x.alpha *= wake.leds[2 * k + 1] ?? 1; });
+  }
 
   // Ring: three chime pulses over the chime, steady while approval holds.
   const ringR = R * P.ring * breath * (1 - f);
@@ -234,7 +239,8 @@ export function buildScene({s, t, clock, blend, idle, motions = {}, aim = null, 
   ringAlpha = lerp(ringAlpha, 1, env(mo, 'approval'));
   const ring = {
     r: ringR, turn: turn(clock.ringTurn), alpha: ringAlpha * brightness * body,
-    glow: (0.14 + E * 0.15) * brightness * body,
+    glow: (0.14 + E * 0.15 + (wake ? 0.3 * wake.flash : 0)) * brightness * body,
+    arc: wake ? wake.arc : 1,   // 0..1: drawn from the top, clockwise (waking: the ring draws itself)
     chase: {angle: turn(clock.chase), strength: think},
   };
 
@@ -245,11 +251,12 @@ export function buildScene({s, t, clock, blend, idle, motions = {}, aim = null, 
     const a = base + clock.orbit + d.gap * QUARTER + d.da * (1 - listen * 0.35) + 0.07 * Math.sin(t * d.sp + d.ph);
     const r0 = R * (d.r + 0.05 * Math.sin(t * d.sp * 1.3 + d.ph)
       + E * 0.12 * (0.5 + 0.5 * Math.sin(d.ph + t * 6)) - listen * 0.08) * swirl;
-    const r = lerp(cu > 0 ? lerp(r0, R * (0.5 + 0.25 * d.r) * swirl, cu) : r0, ringR, f);
+    let r = lerp(cu > 0 ? lerp(r0, R * (0.5 + 0.25 * d.r) * swirl, cu) : r0, ringR, f);
+    if (wake) r = lerp(ringR, r, 1 - Math.pow(1 - wake.dots, 3));   // waking: they drift out from the ring
     const tw = 0.55 + 0.45 * Math.sin(t * 2 + d.ph * 3);
     return {
       x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, r: d.sz * 2.1 * sc,
-      alpha: clamp(0.35 + 0.55 * tw, 0, 1) * brightness * body * (i % 2 ? 1 - cu : 1),
+      alpha: clamp(0.35 + 0.55 * tw, 0, 1) * brightness * body * (i % 2 ? 1 - cu : 1) * (wake ? wake.dots : 1),
       color: P.colors.dots[d.gap % 2 ? 0 : 1],
     };
   });
@@ -273,10 +280,11 @@ export function buildScene({s, t, clock, blend, idle, motions = {}, aim = null, 
   // Globe and its heart.
   const gr = R * P.ring * breath * P.globe * (1 - f);
   const globe = {
-    r: gr * breath, yaw: turn(clock.spin), pitch: lerp(P.globePitch, 0.25, clock.tilt),
+    r: gr * breath, yaw: turn(clock.spin + (wake ? 1.6 * wake.spin : 0)), pitch: lerp(P.globePitch, 0.25, clock.tilt),
     wavy: 0.08 + E * 0.9 + listen * 0.25, rippleSpeed: clock.rippleSpeed, ripple: clock.ripple,
-    heart: {r: gr * (0.42 + E * 0.25 + listen * 0.08 + 0.03 * Math.sin(t * 1.3)), alpha: brightness * body * inner},
-    scan: env(mo, 'scan') > 0 ? Math.min(clock.scan, 1) : null,
+    heart: {r: gr * (0.42 + E * 0.25 + listen * 0.08 + 0.03 * Math.sin(t * 1.3)), alpha: brightness * body * inner * (wake ? wake.heart : 1)},
+    scan: wake ? wake.reveal : env(mo, 'scan') > 0 ? Math.min(clock.scan, 1) : null,
+    reveal: wake ? wake.reveal : -1,   // waking: dots below this line (0 top … 1 bottom) are still dark
   };
 
   const ticks = env(mo, 'ticks'), wave = ie('shineWave');
@@ -294,8 +302,9 @@ export function buildScene({s, t, clock, blend, idle, motions = {}, aim = null, 
   return {
     s, R, cx, cy, scale, brightness, fold: f, curl: cu, inner, ringWarm: wm,
     ring, blades, sticks, dots, trail, globe,
-    ambient: (0.16 + E * 0.15 + listen * 0.06 + 0.1 * env(mo, 'trail')) * brightness * body,
+    ambient: (0.16 + E * 0.15 + listen * 0.06 + 0.1 * env(mo, 'trail') + (wake ? 0.1 * wake.flash : 0)) * brightness * body,
     sheen,
-    point: {r: R * 0.06, alpha: smoothstep(f / 0.5) * (1 - smoothstep((f - 0.75) / 0.25))},
+    point: wake ? {r: R * 0.06 * wake.point.size, alpha: wake.point.alpha}   // waking: the ember
+      : {r: R * 0.06, alpha: smoothstep(f / 0.5) * (1 - smoothstep((f - 0.75) / 0.25))},
   };
 }
