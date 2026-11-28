@@ -42,20 +42,20 @@ test('invalid, mixed and unavailable preferences never execute or claim success'
   await assert.rejects(f.agent.route('activate game mode'),/failed/);
 });
 
-test('game pause resets on a fresh config load while other preferences survive',()=>{
+test('game pause and put away reset on a fresh config load while other preferences survive',()=>{
   const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-  let saved={gamingMode:true,volume:0.3,muted:true,scale:0.8,privacy:{memoryEnabled:false}};
+  let saved={gamingMode:true,visible:false,volume:0.3,muted:true,scale:0.8,privacy:{memoryEnabled:false}};
   const boot=()=>{
     const module={exports:{}};
     const fakeFs={readFileSync:()=>JSON.stringify(saved),writeFileSync:(_file,text)=>{saved=JSON.parse(text);},mkdirSync(){}};
     vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/main/config.js'),'utf8'),{module,console,__dirname:path.resolve(__dirname,'../src/main'),
-      require:name=>name==='electron'?{app:{getPath:()=>'/profile'}}:name==='node:fs'?fakeFs:name==='node:path'?path:name==='./voice-setup'?{voiceSetup:(_root,value)=>value}:require('../src/main/settings-migration')});
+      require:name=>name==='electron'?{app:{getPath:()=>'/profile'}}:name==='node:fs'?fakeFs:name==='node:path'?path:name==='./voice-setup'?{voiceSetup:(_root,value)=>value}:name==='./fresh-run'?require('../src/main/fresh-run'):require('../src/main/settings-migration')});
     return module.exports;
   };
   const first=boot();
-  assert.equal(first.load().gamingMode,false);assert.equal(saved.gamingMode,false);
-  first.save({gamingMode:true});assert.equal(first.load().gamingMode,true);
-  const next=boot().load();assert.equal(next.gamingMode,false);
+  assert.equal(first.load().gamingMode,false);assert.equal(saved.gamingMode,false);assert.equal(first.load().visible,true);assert.equal(saved.visible,true);
+  first.save({gamingMode:true,visible:false});assert.equal(first.load().gamingMode,true);
+  const next=boot().load();assert.equal(next.gamingMode,false);assert.equal(next.visible,true);
   assert.equal(next.volume,0.3);assert.equal(next.muted,true);assert.equal(next.scale,0.8);assert.equal(next.privacy.memoryEnabled,false);
 });
 test('conversation and hypothetical or negated settings requests do not mutate',async()=>{

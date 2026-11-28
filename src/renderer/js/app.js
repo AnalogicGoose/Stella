@@ -553,9 +553,8 @@ async function boot() {
     }
   });
 
-  // entrance: she unfolds where she was left (first run: her post); put away last time, she starts resting in her corner
-  if (config.visible === false) stella.stowNow();
-  else await stella.materialize(knownAnchor ? stella.anchor : stella.spot('post'));
+  // entrance: she unfolds where she was left (first run: her post); every launch starts awake (config.js freshRun)
+  await stella.materialize(knownAnchor ? stella.anchor : stella.spot('post'));
   if (!config.welcomed) host.setConfig({ welcomed: true });
   publishCompanionState();
   host.companionEvent?.('startup');
