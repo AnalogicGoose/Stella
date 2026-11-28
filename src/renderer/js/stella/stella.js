@@ -17,6 +17,7 @@ import { Acts } from './acts.js';
 import { Focus, isPoint, live } from './focus.js';
 import { Fold, foldState } from './fold.js';
 import { Rest, restState } from './rest.js';
+import { Wake, wakeState } from './wake.js';
 
 const MAX_DT = 0.05;        // s
 const SPEAK_LEVEL = 0.015, SPEAK_HOLD = 400;
@@ -61,6 +62,7 @@ export class Stella {
     this.rest = restState(); // put away: resting curled up in the corner (rest.js)
     this.fullscreen = false; this.fullscreenProgress = 0; // FullscreenPresence drives these
     this.folding = foldState(reduced());
+    this.wakeup = wakeState(); // waking up at launch (wake.js)
     this.chatThinking = false;
     this.companion = null;
     this.windows = { fg: 0, wins: [] };
@@ -242,7 +244,7 @@ export class Stella {
 
   sitOn() { return resolved(); }
   unpeek() { return resolved(); }
-  intro(spot) { return this.materialize(spot); }
+  intro(spot) { return this.wakeUp(spot); }
   canSit() { return false; }
   pickSeat() { return null; }
   requestPosture() { return Promise.resolve(bodyResponse('sit').reply); }
@@ -275,6 +277,7 @@ export class Stella {
     if (this._act && (now >= this._act.until || !live(this._act.entry, now))) this.endAct(now >= this._act.until);
     this.lostSince = this.renderer?.lost ? this.lostSince ?? now : null;
     this.stepFold(dt, reduced);
+    this.stepWake(dt);
     this.stepMusic(now);
     this.stepHolds(now);
     this.stepPosition(dt, reduced);
@@ -286,7 +289,7 @@ export class Stella {
     this.blend.setMode(mode);
     this.blend.step(dt);
     const calm = mode === 'idle' && this.mode === 'idle' && !this.dragging && !this.travel?.fn && !reduced && !this.fold
-      && !this.restActive;
+      && !this.restActive && !this.waking;
     this.traveler.wander(now, calm && this.wander && !this.down && !this.focus && !this.approvalOn && !this.chatThinking
       && !this.hidden && !this.dormant && !this.fullscreen && !this.gaming);
     const idle = this.idle.update(now, { allowed: calm && this.companion?.options?.idleAnimations !== false });
@@ -295,7 +298,8 @@ export class Stella {
     this.stepTrail(dt, motions);
     const aim = this.aimAngle, trailAngle = this.trailAngle;
     this.clock.step(dt, this.blend, idle, motions, { reduced, aim, slow: this.curl });
-    this.drawn = { idle, motions, aim, reduced, trailAngle, curl: this.curl, stretch: this.rest.stretch, warm: this.rest.warm };
+    this.drawn = { idle, motions, aim, reduced, trailAngle, curl: this.curl, stretch: this.rest.stretch, warm: this.rest.warm,
+      wake: this.wakeLookNow };
     this.drawFrame(now);
   }
 
@@ -321,7 +325,7 @@ export class Stella {
         + (k !== 1 ? ` scale(${k.toFixed(4)})` : '');
     }
     if (this.canvas?.style) this.canvas.style.transform = `rotate(${this.lean.toFixed(4)}rad)`;
-    const o = this.traveler.opacity * this.foldOpacity * this.restOpacity, away = this.fold >= 1;
+    const o = this.traveler.opacity * this.foldOpacity * this.restOpacity * this.wakeOpacity, away = this.fold >= 1;
     if (this.root?.style && o !== this.shownOpacity) { this.root.style.opacity = String(Number(o.toFixed(3))); this.shownOpacity = o; }
     if (this.root?.style && away !== this.shownAway) { this.root.style.visibility = away ? 'hidden' : ''; this.shownAway = away; }
     const m = this.moved;
@@ -332,4 +336,4 @@ export class Stella {
   }
 }
 
-for (const part of [Acts, Drag, Focus, Fold, Rest]) Object.defineProperties(Stella.prototype, Object.getOwnPropertyDescriptors(part));
+for (const part of [Acts, Drag, Focus, Fold, Rest, Wake]) Object.defineProperties(Stella.prototype, Object.getOwnPropertyDescriptors(part));

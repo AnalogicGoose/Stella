@@ -521,7 +521,7 @@ async function boot() {
       // --dev helpers
       case 'intro': // her entrance again, as when she starts
         panel.hide();
-        await stella.materialize(stella.spot('post'));
+        await stella.wakeUp(stella.spot('post'));
         break;
       case 'pose':
         if (cmd.still) stella.nextMove = stella.nextGaze = Infinity; // no wandering off mid-test
@@ -554,7 +554,7 @@ async function boot() {
   });
 
   // entrance: she unfolds where she was left (first run: her post); every launch starts awake (config.js freshRun)
-  await stella.materialize(knownAnchor ? stella.anchor : stella.spot('post'));
+  await stella.wakeUp(knownAnchor ? stella.anchor : stella.spot('post'));
   if (!config.welcomed) host.setConfig({ welcomed: true });
   publishCompanionState();
   host.companionEvent?.('startup');

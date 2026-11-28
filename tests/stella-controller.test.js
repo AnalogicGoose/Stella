@@ -859,7 +859,7 @@ test('materialize starts folded at the spot and unfolds', async () => {
   const t = await make();
   const { stella } = t;
   const spot = { x: 1600, y: 880 };
-  const p = stella.intro(spot);
+  const p = stella.materialize(spot);
   assert.deepEqual(stella.pos, spot);
   assert.equal(stella.fold, 1);
   const out = watch(t, () => stella.fold <= 0);

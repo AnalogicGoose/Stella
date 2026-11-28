@@ -108,3 +108,141 @@ test('at the start the scene is just the ember', async () => {
   for (const b of [...sc.blades, ...sc.sticks]) assert.equal(b.alpha, 0);
   for (const d of sc.dots) assert.equal(d.alpha, 0);
 });
+
+// ---- running it: Stella.wakeUp ----
+
+const listeners = () => {
+  const on = {};
+  return { on, addEventListener: (type, fn) => { on[type] = fn; }, setPointerCapture() {}, releasePointerCapture() {},
+    hasPointerCapture: () => false, style: {} };
+};
+
+async function make(o = {}) {
+  const { Stella } = await loadRenderer('stella/stella.js');
+  const clock = { t: 1000 };
+  const frames = [], draws = [], cues = [], stops = [];
+  const renderer = { setSize(css) { this.size = css; }, draw(scene) { draws.push({ at: clock.t, scene }); } };
+  const voice = { play: (cue, opts) => cues.push({ cue, opts }), stopWake: () => stops.push(clock.t) };
+  const stella = new Stella({
+    root: listeners(), canvas: listeners(), voice, renderer,
+    now: () => clock.t, schedule: fn => frames.push(fn), random: () => 0.5,
+    reduced: () => !!o.reduced, saveAnchor() {}, view: { w: 1920, h: 1080 }, wander: false,
+  });
+  const step = (ms = 1000 / 60, n = 1) => {
+    for (let i = 0; i < n; i++) { clock.t += ms; const fn = frames.shift(); if (fn) fn(clock.t); }
+  };
+  const run = ms => step(1000 / 60, Math.ceil(ms / (1000 / 60)));
+  return { stella, clock, step, run, draws, cues, stops };
+}
+const wakeCues = cues => cues.filter(c => c.cue === 'wake-up');
+
+test('wakeUp plays the intro once, with its sound, and ends on her normal look', async () => {
+  const { stella, run, draws, cues } = await make();
+  let done = false;
+  stella.wakeUp({ x: 900, y: 500 }).then(() => { done = true; });
+  assert.deepEqual(wakeCues(cues), [{ cue: 'wake-up', opts: { duration: 1800 } }]);
+  assert.equal(stella.waking, true);
+  run(900);
+  assert.ok(draws.some(d => d.scene.ring.arc > 0 && d.scene.ring.arc < 1), 'the ring draws itself');
+  run(1000);
+  await Promise.resolve();
+  assert.equal(done, true);
+  assert.equal(stella.waking, false);
+  const last = draws.at(-1).scene;
+  assert.equal(last.ring.arc, 1); assert.equal(last.globe.reveal, -1);
+  assert.ok(last.blades.every(b => b.alpha > 0.5));
+  assert.equal(wakeCues(cues).length, 1);
+});
+
+test('her spin carries on without a jump when the intro ends', async () => {
+  const { stella, run, step, draws } = await make();
+  stella.wakeUp({ x: 900, y: 500 });
+  run(1700);
+  const before = draws.length;
+  run(300);
+  const angles = draws.slice(before - 3).map(d => d.scene.blades[0].angle);
+  const steps = angles.slice(1).map((a, i) => Math.abs(Math.atan2(Math.sin(a - angles[i]), Math.cos(a - angles[i]))));
+  assert.ok(Math.max(...steps) < 0.1, `largest step ${Math.max(...steps)}`);
+});
+
+test('finishing early jumps to her normal look and fades the sound', async () => {
+  const { stella, run, step, draws, stops } = await make();
+  let done = false;
+  stella.wakeUp({ x: 900, y: 500 }).then(() => { done = true; });
+  run(500);
+  stella.finishWake();
+  await Promise.resolve();
+  assert.equal(done, true);
+  assert.equal(stops.length, 1);
+  step();
+  assert.equal(draws.at(-1).scene.ring.arc, 1);
+});
+
+test('a click on her mid-intro finishes it', async () => {
+  const { stella, run, stops } = await make();
+  stella.wakeUp({ x: 900, y: 500 });
+  run(400);
+  stella.root.on.pointerdown({ button: 0, clientX: 900, clientY: 500, pointerId: 1 });
+  assert.equal(stella.waking, false);
+  assert.equal(stops.length, 1);
+});
+
+test('unseen at launch (fullscreen app, hidden): no intro and no sound', async () => {
+  for (const unseen of [s => { s.hidden = true; }, s => { s.fullscreenProgress = 1; }]) {
+    const { stella, run, cues } = await make();
+    unseen(stella);
+    let done = false;
+    stella.wakeUp({ x: 900, y: 500 }).then(() => { done = true; });
+    run(100);
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(done, true);
+    assert.equal(stella.waking, false);
+    assert.equal(wakeCues(cues).length, 0);
+  }
+});
+
+test('reduced motion: she fades in, the sound still plays once', async () => {
+  const { stella, run, draws, cues } = await make({ reduced: true });
+  stella.wakeUp({ x: 900, y: 500 });
+  run(100);
+  assert.ok(Number(stella.root.style.opacity) < 1, `opacity ${stella.root.style.opacity}`);
+  assert.ok(draws.every(d => d.scene.ring.arc === 1), 'no intro shapes');
+  run(500);
+  assert.equal(stella.waking, false);
+  assert.equal(Number(stella.root.style.opacity), 1);
+  assert.equal(wakeCues(cues).length, 1);
+});
+
+test('she does not wander off while waking up', async () => {
+  const { stella, run } = await make();
+  const calls = [];
+  stella.wander = true;
+  const orig = stella.traveler.wander.bind(stella.traveler);
+  stella.traveler.wander = (now, ok) => { calls.push(ok); return orig(now, false); };
+  stella.wakeUp({ x: 900, y: 500 });
+  run(1000);
+  assert.ok(calls.length > 0 && calls.every(ok => ok === false));
+});
+
+test('put away during the intro: it finishes first, then she curls up', async () => {
+  const { stella, run } = await make();
+  stella.wakeUp({ x: 900, y: 500 });
+  run(300);
+  stella.stow();
+  assert.equal(stella.waking, false);
+  run(1700);
+  await Promise.resolve();
+  assert.equal(stella.stowed, true);
+});
+
+test('her dark backing and unlit LEDs fade in with her heart, not before', async () => {
+  const { wakeLook } = await look();
+  assert.equal(wakeLook(0.08).backing, 0);
+  assert.ok(wakeLook(0.3).backing > 0 && wakeLook(0.3).backing < 1);
+  near(wakeLook(0.999).backing, 1, 1e-9, 'backing at the end');
+  assert.equal((await sceneWith(null)).backing, 1);
+  assert.equal((await sceneWith(wakeLook(0.08))).backing, 0);
+  assert.equal((await sceneWith(wakeLook(0.08))).ambient, 0);
+  const finish = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/renderer/js/stella/finish.js'), 'utf8');
+  assert.match(finish, /scene\.backing/);
+});

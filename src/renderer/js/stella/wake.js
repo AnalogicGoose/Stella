@@ -4,6 +4,8 @@
 // the dots drift in, she flashes awake and her spin gets a push before it settles to normal.
 // `wakeLook(p)` is that timeline (p = 0..1); buildScene (scene.js) reads it.
 import { clamp } from './math.js';
+import { clampToView, restDuration } from './wander.js';
+import { isPoint } from './focus.js';
 
 export const WAKE_MS = 1800;
 export const WAKE_SPIN = 1.4;   // rad: the extra push her turn gets as she settles
@@ -33,6 +35,7 @@ export function wakeLook(p) {
       size: ember ? 0.6 + 0.7 * beats(e) : 1.3,
     },
     heart,
+    backing: out(seg(p, 0.15, 0.45)),   // her dark disc and unlit LEDs
     reveal: seg(p, 0.2, 0.5),
     arc: out(seg(p, 0.45, 0.66)),
     grow,
@@ -42,3 +45,62 @@ export function wakeLook(p) {
     spin: WAKE_SPIN * out(seg(p, 0.84, 1)),
   };
 }
+
+// ---- running it ----------------------------------------------------------------------------------
+// Installed on Stella's prototype (getters included); `this` is the controller. Unseen at launch
+// (a fullscreen app, a hidden window, no renderer) she just appears the usual way, silently. Reduced
+// motion fades her in instead. A click on her, or putting her away, finishes it at once.
+
+export const WAKE_FADE_MS = 400;   // reduced motion: a plain fade in
+
+export const wakeState = () => ({ q: 1, running: false, reduced: false, waiters: [] });
+
+export const Wake = {
+  get waking() { return this.wakeup.running; },
+  // The intro's look right now, for the scene (null when not waking, or under reduced motion).
+  get wakeLookNow() { const w = this.wakeup; return w.running && !w.reduced ? wakeLook(w.q) : null; },
+  get wakeOpacity() { const w = this.wakeup; return w.running && w.reduced ? clamp(w.q, 0, 1) : 1; },
+
+  // Wakes up at `spot`. Resolves once she is fully awake (or the intro was cut short).
+  wakeUp(spot) {
+    if (this.stowed) return Promise.resolve();
+    const unseen = this.hidden || (this.fullscreenProgress || 0) >= 1 || globalThis.document?.hidden
+      || !this.renderer || this.renderer.lost;
+    if (unseen) return this.materialize(spot);
+    if (isPoint(spot)) { this.traveler.stop(false); this.pos = clampToView(spot, this.radius, this.view); }
+    this.foldTo(0, { instant: true });
+    const w = this.wakeup;
+    settle(w.waiters);
+    Object.assign(w, { q: 0, running: true, reduced: Boolean(this.reduced()) });
+    this.voice?.play?.('wake-up', { duration: WAKE_MS });
+    this.place();
+    return new Promise(done => w.waiters.push(done));
+  },
+
+  // Once per frame, right after the fold.
+  stepWake(dt) {
+    const w = this.wakeup;
+    if (!w.running) return;
+    const spin = this.wakeLookNow?.spin ?? 0;
+    w.q += dt * 1000 / (w.reduced ? WAKE_FADE_MS : WAKE_MS);
+    if (w.q >= 1) this.endWake(spin);
+  },
+
+  // Cut short (a click, put away): straight to her normal look, the sound fades.
+  finishWake() {
+    if (!this.wakeup.running) return;
+    this.voice?.stopWake?.();
+    this.endWake(this.wakeLookNow?.spin ?? 0);
+  },
+
+  // Her turn keeps the push the intro gave it, so nothing jumps.
+  endWake(spin) {
+    const w = this.wakeup;
+    w.running = false; w.q = 1;
+    if (spin) { this.clock.blades += spin; this.clock.sticks += spin; this.clock.spin += 1.6 * spin; }
+    this.nextMove = Math.max(this.nextMove ?? 0, this.now() + restDuration(this.random));
+    settle(w.waiters);
+  },
+};
+
+function settle(waiters) { for (const done of waiters.splice(0)) done(); }

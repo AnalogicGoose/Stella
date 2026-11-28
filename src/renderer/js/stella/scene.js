@@ -301,8 +301,9 @@ export function buildScene({s, t, clock, blend, idle, motions = {}, aim = null, 
 
   return {
     s, R, cx, cy, scale, brightness, fold: f, curl: cu, inner, ringWarm: wm,
+    backing: wake ? wake.backing : 1,   // 0..1: her dark disc and unlit LEDs (waking: they fade in)
     ring, blades, sticks, dots, trail, globe,
-    ambient: (0.16 + E * 0.15 + listen * 0.06 + 0.1 * env(mo, 'trail') + (wake ? 0.1 * wake.flash : 0)) * brightness * body,
+    ambient: (0.16 + E * 0.15 + listen * 0.06 + 0.1 * env(mo, 'trail') + (wake ? 0.1 * wake.flash : 0)) * brightness * body * (wake ? wake.backing : 1),
     sheen,
     point: wake ? {r: R * 0.06 * wake.point.size, alpha: wake.point.alpha}   // waking: the ember
       : {r: R * 0.06, alpha: smoothstep(f / 0.5) * (1 - smoothstep((f - 0.75) / 0.25))},
