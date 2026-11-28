@@ -75,3 +75,13 @@ test('a custom wake-up file also plays through the bus, so it can be cut short t
   const src = audio.nodes.filter(n => n.kind === 'source').at(-1);
   assert.equal(src.connections[0], voice.wakeBus);
 });
+
+test('every cue is documented and can be heard in the sound lab', () => {
+  const doc = fs.readFileSync(path.join(__dirname, '../docs/SOUNDS.md'), 'utf8');
+  const lab = fs.readFileSync(path.join(__dirname, '../tools/sound-lab.html'), 'utf8');
+  for (const cue of cues) {
+    assert.match(doc, new RegExp('`' + cue + '`'), `${cue} in SOUNDS.md`);
+    const label = cue.includes('-') ? `'${cue}':` : `${cue}:`;
+    assert.ok(lab.includes(` ${label}`) || lab.includes(`\n${label}`), `${cue} labelled in the sound lab`);
+  }
+});
