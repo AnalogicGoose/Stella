@@ -114,3 +114,22 @@ test('sending a chat message makes a small sound; her own programmatic sends do 
   await chat.send('/review today');
   assert.equal(played.filter(p => p.cue === 'send').length, 1);
 });
+
+test('the control room sounds are the quietest of all', async () => {
+  const { voice, audio } = await fakeVoice(loadRenderer);
+  const level = cue => { const since = audio.nodes.length; voice.play(cue); return audio.peak(since); };
+  const quietestUI = Math.min(...UI.map(level));
+  for (const cue of ['room-open', 'toggle-on', 'toggle-off']) {
+    const p = level(cue);
+    assert.ok(p > 0 && p <= 0.02 && p < quietestUI, `${cue} peak ${p} (quietest UI ${quietestUI})`);
+  }
+});
+
+test('the control room window may play sound without a click first, and can list custom sounds', () => {
+  const win = fs.readFileSync(path.join(__dirname, '../src/main/settings-window.js'), 'utf8');
+  assert.match(win, /autoplayPolicy: 'no-user-gesture-required'/);
+  assert.match(win, /settings:shown/);
+  const preload = fs.readFileSync(path.join(__dirname, '../src/settings-preload.js'), 'utf8');
+  assert.match(preload, /onShown/);
+  assert.match(preload, /listSounds: \(\) => ipcRenderer\.invoke\('sounds:list'\)/);
+});

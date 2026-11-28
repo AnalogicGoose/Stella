@@ -6,4 +6,6 @@ contextBridge.exposeInMainWorld('settingsHost', {
   patch: input => ipcRenderer.invoke('settings:patch', input),
   action: (name, value) => ipcRenderer.invoke('settings:action', name, value),
   onUpdate: fn => { ipcRenderer.on('settings:updated', (_event, state) => fn(state)); },
+  onShown: fn => { ipcRenderer.on('settings:shown', () => fn()); },
+  listSounds: () => ipcRenderer.invoke('sounds:list'),
 });

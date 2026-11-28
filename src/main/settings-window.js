@@ -7,7 +7,7 @@ const { validateReminderAction } = require('./reminder-settings');
 function createSettingsWindow({ state, patch, action }) {
   let window, shown = false;
   const trusted = event => window && !window.isDestroyed() && event.sender === window.webContents;
-  const reveal = () => { if (!shown && window && !window.isDestroyed()) { shown = true; window.show(); window.focus(); } };
+  const reveal = () => { if (!shown && window && !window.isDestroyed()) { shown = true; window.show(); window.focus(); window.webContents.send('settings:shown'); } };
   ipcMain.handle('settings:state', event => { if (!trusted(event)) throw Error('Settings window required.'); return state(); });
   // The page says when its controls are drawn, so the window never appears as an empty frame.
   ipcMain.on('settings:ready', event => { if (trusted(event)) reveal(); });
@@ -36,7 +36,8 @@ function createSettingsWindow({ state, patch, action }) {
           x: area.x + Math.max(0, Math.round((area.width - width) / 2)), y: area.y + Math.max(0, Math.round((area.height - height) / 2)),
           title: 'Stella — Control room', frame: false, backgroundColor: '#0d0b26', resizable: true, maximizable: false,
           autoHideMenuBar: true, show: false, icon: path.resolve(__dirname, '../../assets/icons/stella.ico'),
-          webPreferences: { preload: path.resolve(__dirname, '../settings-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+          webPreferences: { preload: path.resolve(__dirname, '../settings-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true,
+            autoplayPolicy: 'no-user-gesture-required' },   // its soft sounds play as it opens
         });
         shown = false;
         window.setMenu(null);
@@ -46,7 +47,7 @@ function createSettingsWindow({ state, patch, action }) {
         // If the page never reports (an error while drawing), still show it rather than nothing.
         window.webContents.once('did-finish-load', () => setTimeout(reveal, 1500));
         window.on('closed', () => { window = null; });
-      } else { window.show(); window.focus(); this.update(); }
+      } else { window.show(); window.focus(); this.update(); if (shown) window.webContents.send('settings:shown'); }
     },
     update() { if (window && !window.isDestroyed()) window.webContents.send('settings:updated', state()); },
   };

@@ -2,6 +2,7 @@
 // Saving goes through settingsHost (settings-preload.js); the main process still validates every change.
 import { SettingsQueue } from './settings-queue.js';
 import { QUICK, SECTIONS } from './settings-schema.js';
+import { roomSounds } from './settings-sounds.js';
 
 const host = window.settingsHost;
 const content = document.querySelector('#content');
@@ -160,6 +161,7 @@ const transactions = new SettingsQueue({
   },
   onResult(result, { redraw = true } = {}) {
     if (result?.state) state = result.state; else if (result?.config) state = result;
+    sounds.configure(state?.config);
     if (redraw && transactions.pending === 1) render();
     notice(result?.message || 'Saved.');
   },
@@ -168,6 +170,10 @@ const transactions = new SettingsQueue({
     if (transactions.pending === 1) render();
   },
 });
+// Her quietest sounds: the room opening, a switch turned on or off (only when you flip it).
+const sounds = roomSounds();
+const tick = on => sounds.play(on ? 'toggle-on' : 'toggle-off');
+host.listSounds?.().then(list => sounds.load(list)).catch(() => {});
 const perform = (task, options) => transactions.run(task, options);
 const patchKey = (key, v) => perform(() => host.patch(key.startsWith('privacy.') ? { privacy: { [key.slice(8)]: v } } : { [key]: v }));
 
@@ -181,7 +187,7 @@ document.addEventListener('click', event => {
   const segment = target.closest('[data-segment]');
   if (segment) { if (segment.dataset.value !== undefined) patchKey(segment.dataset.segment, Number(segment.dataset.value)); return; }
   const toggle = target.closest('[data-toggle]');
-  if (toggle) { const key = toggle.dataset.toggle; patchKey(key, !(state.config[key] === true)); return; }
+  if (toggle) { const key = toggle.dataset.toggle, on = !(state.config[key] === true); tick(on); patchKey(key, on); return; }
   const cancel = target.closest('[data-reminder-cancel]');
   if (cancel) { const id = Number(cancel.dataset.reminderCancel); perform(() => host.action('reminder-cancel', id)); return; }
   const move = target.closest('[data-reminder-move]');
@@ -201,6 +207,7 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('change', event => {
   const el = event.target;
+  if (el.type === 'checkbox') tick(el.checked);
   if (el.dataset.actionSwitch) { const name = el.dataset.actionSwitch, checked = el.checked; perform(() => host.action(name, checked)); return; }
   const key = el.dataset.key;
   if (!key) return;
@@ -215,6 +222,7 @@ document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   if (view) { view = null; render(); } else host.action('close');
 });
-host.onUpdate(next => { state = next; if (!busy && !content.contains(document.activeElement)) render(); });
-try { state = await host.state(); render(); document.documentElement.dataset.settingsReady = 'true'; host.ready?.(); }
+host.onUpdate(next => { state = next; sounds.configure(state?.config); if (!busy && !content.contains(document.activeElement)) render(); });
+host.onShown?.(() => sounds.play('room-open'));
+try { state = await host.state(); sounds.configure(state.config); render(); document.documentElement.dataset.settingsReady = 'true'; host.ready?.(); }
 catch (error) { notice(error.message, true); }

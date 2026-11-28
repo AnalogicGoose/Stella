@@ -16,7 +16,8 @@ const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
 export const CUES = ['hello', 'blip', 'tick', 'done', 'alert', 'error', 'teleport-out', 'teleport-in',
   'listen', 'grab', 'drop', 'chime', 'celebrate', 'flare', 'remember', 'recall', 'approval', 'wave', 'dance',
-  'curl-up', 'unfurl', 'wake-up', 'menu-open', 'pick-chat', 'pick-voice', 'send', 'heard'];
+  'curl-up', 'unfurl', 'wake-up', 'menu-open', 'pick-chat', 'pick-voice', 'send', 'heard',
+  'room-open', 'toggle-on', 'toggle-off'];
 
 // The same cue never stacks on itself faster than this.
 const MIN_GAP = 140;
@@ -131,6 +132,9 @@ export class Voice {
       'pick-voice': () => this.pickVoice(),
       send: () => this.send(),
       heard: () => this.heard(),
+      'room-open': () => this.roomOpen(),
+      'toggle-on': () => this.toggle(true),
+      'toggle-off': () => this.toggle(false),
     }[cue];
     try { fn?.(); } catch (err) { console.warn('[stella] sound failed', cue, err); }
   }
@@ -470,6 +474,23 @@ export class Voice {
     this.bell(midi(86), t, 0.16, 0.032, { bright: 0.6, send: 0.3 });
     this.bell(midi(81), t + 0.08, 0.3, 0.03, { bright: 0.5, send: 0.35 });
     this.tone(midi(62), t + 0.06, 0.35, 0.018, { attack: 0.05, send: 0.2 });
+  }
+
+  // ---- control room: the quietest of all (≈ .015) ----
+
+  // it opens: a soft swell and a gentle open chord
+  roomOpen() {
+    const t = this.ctx.currentTime;
+    this.air(t, 0.25, 0.01, 500, 2200, { attack: 0.08, q: 0.9 });
+    this.bell(midi(74), t + 0.04, 0.35, 0.018, { bright: 0.5, send: 0.35 });
+    this.bell(midi(81), t + 0.07, 0.35, 0.016, { bright: 0.5, send: 0.35 });
+  }
+
+  // a setting switched: a tiny glass tick, rising for on, falling for off
+  toggle(on) {
+    const t = this.ctx.currentTime, [a, b] = on ? [90, 93] : [86, 81];
+    this.bell(midi(a), t, 0.07, on ? 0.015 : 0.014, { ratio: 2, bright: 0.4, detune: 0, send: 0.12 });
+    this.bell(midi(b), t + 0.035, 0.08, on ? 0.012 : 0.011, { ratio: 2, bright: 0.4, detune: 0, send: 0.12 });
   }
 
   // spinning: a quick up-and-down twirl
