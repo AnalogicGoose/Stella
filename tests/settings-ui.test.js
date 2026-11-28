@@ -216,10 +216,14 @@ test('turning a setting on or off ticks, higher for on, lower for off', async ()
   assert.deepEqual(room.sounds.played, ['toggle-on', 'toggle-off', 'toggle-on', 'toggle-off']);
 });
 
-test('the mute button ticks too: on when muting, off when unmuting', async () => {
+test('the mute button ticks too: down when muting, up (and heard) when unmuting', async () => {
   const room = await controlRoom({ muted: false });
   room.click({ toggle: 'muted' });
-  assert.deepEqual(room.sounds.played, ['toggle-on']);
+  assert.deepEqual(room.sounds.played, ['toggle-off']);
+  const unmuted = await controlRoom({ muted: true });
+  unmuted.click({ toggle: 'muted' });
+  assert.deepEqual(unmuted.sounds.played, ['toggle-on']);
+  assert.equal(unmuted.sounds.configs.at(-1).muted, false, 'unmuted before the tick, so it is heard');
 });
 
 test('text fields, sliders and a redraw from elsewhere make no sound', async () => {

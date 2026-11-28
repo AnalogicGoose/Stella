@@ -64,7 +64,7 @@ export const Wake = {
   // Wakes up at `spot`. Resolves once she is fully awake (or the intro was cut short).
   wakeUp(spot) {
     if (this.stowed) return Promise.resolve();
-    const unseen = this.hidden || (this.fullscreenProgress || 0) >= 1 || globalThis.document?.hidden
+    const unseen = this.hidden || this.fullscreen || this.gaming || (this.fullscreenProgress || 0) >= 1 || globalThis.document?.hidden
       || !this.renderer || this.renderer.lost;
     if (unseen) return this.materialize(spot);
     if (isPoint(spot)) { this.traveler.stop(false); this.pos = clampToView(spot, this.radius, this.view); }
@@ -104,3 +104,15 @@ export const Wake = {
 };
 
 function settle(waiters) { for (const done of waiters.splice(0)) done(); }
+
+// Before she wakes at launch: the fullscreen state is known (`known` settles) and the window is
+// really shown (it can still report hidden right after it appears). Never waits longer than `timeout`.
+export function wakeReady({ known, doc = globalThis.document, timeout = 500 }) {
+  const limit = new Promise(done => setTimeout(done, timeout));
+  const shown = () => new Promise(done => {
+    if (!doc?.hidden) { done(); return; }
+    const seen = () => { if (!doc.hidden) { doc.removeEventListener?.('visibilitychange', seen); done(); } };
+    doc.addEventListener?.('visibilitychange', seen);
+  });
+  return Promise.race([limit, Promise.resolve(known).catch(() => {}).then(shown)]);
+}

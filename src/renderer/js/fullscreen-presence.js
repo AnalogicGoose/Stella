@@ -11,7 +11,8 @@ export class FullscreenPresence {
     this.frame = 0;
     this.tick = this.tick.bind(this);
     host.onFullscreenState(state => this.setState(state));
-    host.fullscreenState().then(state => this.setState(state)).catch(() => {});
+    // Settles once the state at launch is known (app.js waits on it before she wakes up).
+    this.ready = host.fullscreenState().then(state => this.setState(state)).catch(() => {});
   }
 
   advance(now) {
@@ -36,7 +37,7 @@ export class FullscreenPresence {
     this.stella.fullscreen = Boolean(active) || this.progress > 0;
     this.stella.fullscreenProgress = this.progress;
     document.body.classList.toggle('fullscreen-presence', this.stella.fullscreen);
-    if (active) this.stella.endAct(false);
+    if (active) { this.stella.finishWake?.(); this.stella.endAct(false); }
     // Her soft dissolve/gather sound, without piling up effects.
     if (Math.abs(this.target - this.from) > 0.00001 && !reducedMotion.matches
         && now - (this.lastEffect ?? -Infinity) > 120 && !this.stella.hidden && !this.stella.gaming) {

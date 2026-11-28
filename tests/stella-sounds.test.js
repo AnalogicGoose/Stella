@@ -85,3 +85,17 @@ test('every cue is documented and can be heard in the sound lab', () => {
     assert.ok(lab.includes(` ${label}`) || lab.includes(`\n${label}`), `${cue} labelled in the sound lab`);
   }
 });
+
+test('cut short, the wake-up sound leaves no ghost in the echo either', async () => {
+  const { voice, audio } = await fakeVoice(loadRenderer);
+  const since = audio.nodes.length;
+  voice.play('wake-up', { duration: 1800 });
+  const send = voice.wakeSend;
+  assert.ok(send, 'the wake sound has its own echo send');
+  const made = audio.nodes.slice(since);
+  for (const n of made) if (n !== send) assert.ok(!n.connections.includes(voice.space), 'every echo share goes through the wake send');
+  voice.stopWake();
+  const ramp = send.gain.events.at(-1);
+  assert.ok(ramp[1] <= 0.001 && ramp[2] <= audio.ctx.currentTime + 0.15 + 1e-9, JSON.stringify(ramp));
+  assert.equal(voice.wakeSend, null);
+});

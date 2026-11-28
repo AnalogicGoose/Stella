@@ -246,3 +246,54 @@ test('her dark backing and unlit LEDs fade in with her heart, not before', async
   const finish = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/renderer/js/stella/finish.js'), 'utf8');
   assert.match(finish, /scene\.backing/);
 });
+
+// ---- review fixes ----
+
+test('a fullscreen app known at launch (not yet faded): no intro and no sound', async () => {
+  const { stella, run, cues } = await make();
+  stella.fullscreen = true;   // FullscreenPresence.setState sets this at once; the progress animates later
+  stella.wakeUp({ x: 900, y: 500 });
+  run(50);
+  assert.equal(stella.waking, false);
+  assert.equal(wakeCues(cues).length, 0);
+});
+
+test('a game starting or fullscreen during the intro cuts it short, sound included', async () => {
+  for (const interrupt of [s => s.gamingDeparture(), s => s.letGoAll()]) {
+    const { stella, run, stops } = await make();
+    stella.wakeUp({ x: 900, y: 500 });
+    run(400);
+    interrupt(stella);
+    assert.equal(stella.waking, false);
+    assert.equal(stops.length, 1);
+  }
+});
+
+test('wakeReady waits for the fullscreen state and a shown window, but never long', async () => {
+  const { wakeReady } = await look();
+  const doc = { hidden: true, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; }, removeEventListener() {} };
+  let known; const state = new Promise(r => { known = r; });
+  let done = false;
+  const p = wakeReady({ known: state, doc, timeout: 300 }).then(() => { done = true; });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(done, false, 'waits for the fullscreen state');
+  known();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(done, false, 'waits for the window to be shown');
+  doc.hidden = false; doc.listeners.visibilitychange();
+  await p;
+  assert.equal(done, true);
+  const t0 = Date.now();
+  await wakeReady({ known: new Promise(() => {}), doc: { hidden: true, addEventListener() {}, removeEventListener() {} }, timeout: 100 });
+  assert.ok(Date.now() - t0 < 400, 'gives up after the timeout');
+});
+
+test('the app waits for wakeReady and warms the audio before she wakes', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/renderer/js/app.js'), 'utf8');
+  const entrance = app.slice(app.indexOf('// entrance:'), app.indexOf("host.companionEvent?.('startup')"));
+  assert.match(entrance, /await wakeReady\(/);
+  assert.match(entrance, /voice\.ensure\(\)/);
+  const presence = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/renderer/js/fullscreen-presence.js'), 'utf8');
+  assert.match(presence, /finishWake/);
+  assert.match(presence, /this\.ready = /);
+});

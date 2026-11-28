@@ -187,7 +187,12 @@ document.addEventListener('click', event => {
   const segment = target.closest('[data-segment]');
   if (segment) { if (segment.dataset.value !== undefined) patchKey(segment.dataset.segment, Number(segment.dataset.value)); return; }
   const toggle = target.closest('[data-toggle]');
-  if (toggle) { const key = toggle.dataset.toggle, on = !(state.config[key] === true); tick(on); patchKey(key, on); return; }
+  if (toggle) {
+    const key = toggle.dataset.toggle, on = !(state.config[key] === true);
+    if (key === 'muted') { if (!on) sounds.configure({ ...state.config, muted: false }); tick(!on); }   // muting ticks down, unmuting up (heard)
+    else tick(on);
+    patchKey(key, on); return;
+  }
   const cancel = target.closest('[data-reminder-cancel]');
   if (cancel) { const id = Number(cancel.dataset.reminderCancel); perform(() => host.action('reminder-cancel', id)); return; }
   const move = target.closest('[data-reminder-move]');

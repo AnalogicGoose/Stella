@@ -162,7 +162,7 @@ export class Voice {
     if (send > 0) {
       const s = this.ctx.createGain();
       s.gain.value = send;
-      g.connect(s).connect(this.space);
+      g.connect(s).connect(this.bus ? this.wakeSend : this.space);   // the wake sound's echo share can be cut too
     }
     return g;
   }
@@ -392,20 +392,25 @@ export class Voice {
 
   // Her wake-up has its own bus, so a click mid-intro can fade it out (stopWake).
   newWakeBus() {
-    const bus = this.ctx.createGain();
+    this.stopWake(0);   // a replay: the one before ends now
+    const bus = this.ctx.createGain(), send = this.ctx.createGain();
     bus.connect(this.master);
+    send.connect(this.space);
     this.wakeBus = bus;
+    this.wakeSend = send;
     return bus;
   }
 
   stopWake(fadeMs = 150) {
-    const bus = this.wakeBus;
-    if (!bus || !this.ctx) return;
+    if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    bus.gain.cancelScheduledValues(t);
-    bus.gain.setValueAtTime(bus.gain.value, t);
-    bus.gain.linearRampToValueAtTime(0.0001, t + fadeMs / 1000);
-    this.wakeBus = null;
+    for (const node of [this.wakeBus, this.wakeSend]) {
+      if (!node) continue;
+      node.gain.cancelScheduledValues(t);
+      node.gain.setValueAtTime(node.gain.value, t);
+      node.gain.linearRampToValueAtTime(0.0001, t + Math.max(fadeMs, 1) / 1000);
+    }
+    this.wakeBus = this.wakeSend = null;
   }
 
   // waking up (T s, the intro's length), each hit on its step: two low heartbeat thumps with the ember,
