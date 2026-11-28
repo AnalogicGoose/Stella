@@ -16,7 +16,7 @@ const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
 export const CUES = ['hello', 'blip', 'tick', 'done', 'alert', 'error', 'teleport-out', 'teleport-in',
   'listen', 'grab', 'drop', 'chime', 'celebrate', 'flare', 'remember', 'recall', 'approval', 'wave', 'dance',
-  'curl-up', 'unfurl', 'wake-up'];
+  'curl-up', 'unfurl', 'wake-up', 'menu-open', 'pick-chat', 'pick-voice', 'send', 'heard'];
 
 // The same cue never stacks on itself faster than this.
 const MIN_GAP = 140;
@@ -126,6 +126,11 @@ export class Voice {
       'curl-up': () => this.curlUp(),
       unfurl: () => this.unfurl(),
       'wake-up': () => this.wakeUp((opts.duration ?? 1800) / 1000),
+      'menu-open': () => this.menuOpen(),
+      'pick-chat': () => this.pickChat(),
+      'pick-voice': () => this.pickVoice(),
+      send: () => this.send(),
+      heard: () => this.heard(),
     }[cue];
     try { fn?.(); } catch (err) { console.warn('[stella] sound failed', cue, err); }
   }
@@ -427,6 +432,44 @@ export class Voice {
     } finally {
       this.bus = null;
     }
+  }
+
+  // ---- UI: low, just a little life (her usual cues peak ≈ .05–.09; these ≈ .03) ----
+
+  // left-click, the talk menu appears: two tiny bells opening upward, a breath of air
+  menuOpen() {
+    const t = this.ctx.currentTime;
+    this.air(t, 0.12, 0.012, 1200, 3200, { attack: 0.03, q: 1.5 });
+    this.bell(midi(81), t, 0.16, 0.03, { bright: 0.7, send: 0.25 });
+    this.bell(midi(86), t + 0.06, 0.2, 0.028, { bright: 0.7, send: 0.3 });
+  }
+
+  // chat picked: one clear bead
+  pickChat() {
+    this.bell(midi(88), this.ctx.currentTime, 0.14, 0.035, { ratio: 2, bright: 0.6, detune: 0, send: 0.25 });
+  }
+
+  // voice picked: an open fifth, airier (she is about to listen)
+  pickVoice() {
+    const t = this.ctx.currentTime;
+    this.bell(midi(81), t, 0.18, 0.03, { bright: 0.6, send: 0.3 });
+    this.bell(midi(88), t + 0.05, 0.22, 0.026, { bright: 0.6, send: 0.35 });
+    this.air(t + 0.02, 0.15, 0.01, 2000, 5000, { attack: 0.04 });
+  }
+
+  // a chat message sent: a quick upward flick of air and a small high bell, as if it flies to her
+  send() {
+    const t = this.ctx.currentTime;
+    this.air(t, 0.14, 0.02, 900, 4500, { attack: 0.03, q: 1.3 });
+    this.bell(midi(90), t + 0.07, 0.16, 0.028, { ratio: 2, bright: 0.5, detune: 0, send: 0.4 });
+  }
+
+  // she stops listening and starts thinking: two bells settling down and a soft low hum ("got it")
+  heard() {
+    const t = this.ctx.currentTime;
+    this.bell(midi(86), t, 0.16, 0.032, { bright: 0.6, send: 0.3 });
+    this.bell(midi(81), t + 0.08, 0.3, 0.03, { bright: 0.5, send: 0.35 });
+    this.tone(midi(62), t + 0.06, 0.35, 0.018, { attack: 0.05, send: 0.2 });
   }
 
   // spinning: a quick up-and-down twirl

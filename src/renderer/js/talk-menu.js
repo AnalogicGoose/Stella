@@ -10,6 +10,7 @@ export class TalkMenu {
       const button = event.target.closest('[data-talk]');
       if (!button) return;
       const greeting = this.greeting.textContent;
+      this.stella.voice?.play?.(button.dataset.talk === 'voice' ? 'pick-voice' : 'pick-chat', { ambient: true });
       this.hide({ keepFocus: true }); this.onChoose(button.dataset.talk, greeting);
     });
     window.addEventListener('keydown', event => { if (event.key === 'Escape' && this.visible) { event.preventDefault(); this.hide(); } });
@@ -33,6 +34,7 @@ export class TalkMenu {
       button.title = label; button.setAttribute('aria-label', label);
     }
     this.el.hidden = false;
+    this.stella.voice?.play?.('menu-open', { ambient: true });
     this.stella.nextMove = this.stella.nextGaze = performance.now() + 60000;
     this.place(); this.host.focusOverlay(true);
     this.el.tabIndex = -1;

@@ -110,7 +110,7 @@ export class Chat {
         send: t.send,
         close: t.close,
       },
-      onSend: (text) => this.send(text),
+      onSend: (text) => { this.voice.spoken?.stop(); this.voice.play?.('send', { ambient: true }); return this.send(text); },
       onLeave: () => this.close(),
       hold: null,
     });

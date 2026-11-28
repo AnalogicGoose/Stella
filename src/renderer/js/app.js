@@ -246,6 +246,7 @@ async function boot() {
   voiceCall = new VoiceCall({ host, speaker: voice.spoken, history: chat,
     indicator: document.getElementById('voice-indicator'),
     onThinking: on => stella.setChatThinking(on),
+    onHeard: () => voice.play('heard', { ambient: true }),
     onStart: async checkIn => {
       if (!voice.spoken.enabled) throw Error('Enable spoken replies in Sound settings first.');
       commandListener?.pause();
