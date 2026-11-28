@@ -16,7 +16,7 @@ const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
 export const CUES = ['hello', 'blip', 'tick', 'done', 'alert', 'error', 'teleport-out', 'teleport-in',
   'listen', 'grab', 'drop', 'chime', 'celebrate', 'flare', 'remember', 'recall', 'approval', 'wave', 'dance',
-  'curl-up', 'unfurl'];
+  'curl-up', 'unfurl', 'wake-up'];
 
 // The same cue never stacks on itself faster than this.
 const MIN_GAP = 140;
@@ -98,7 +98,7 @@ export class Voice {
     if (custom) {
       const src = ctx.createBufferSource();
       src.buffer = custom;
-      src.connect(this.master);
+      src.connect(cue === 'wake-up' ? this.newWakeBus() : this.master);
       src.start();
       return;
     }
@@ -125,6 +125,7 @@ export class Voice {
       dance: () => this.dance(),
       'curl-up': () => this.curlUp(),
       unfurl: () => this.unfurl(),
+      'wake-up': () => this.wakeUp((opts.duration ?? 1800) / 1000),
     }[cue];
     try { fn?.(); } catch (err) { console.warn('[stella] sound failed', cue, err); }
   }
@@ -145,10 +146,10 @@ export class Voice {
     param.exponentialRampToValueAtTime(0.0001, t + a + d);
   }
 
-  // where a sound goes: straight out, plus a share into the echo
+  // where a sound goes: straight out (or into the bus being filled), plus a share into the echo
   out(send) {
     const g = this.ctx.createGain();
-    g.connect(this.master);
+    g.connect(this.bus || this.master);
     if (send > 0) {
       const s = this.ctx.createGain();
       s.gain.value = send;
@@ -378,6 +379,54 @@ export class Voice {
     const top = t + 0.45;
     this.bell(midi(86), top, 0.9, 0.08, { bright: 1.3 });
     this.bell(midi(93), top + 0.01, 0.8, 0.05);
+  }
+
+  // Her wake-up has its own bus, so a click mid-intro can fade it out (stopWake).
+  newWakeBus() {
+    const bus = this.ctx.createGain();
+    bus.connect(this.master);
+    this.wakeBus = bus;
+    return bus;
+  }
+
+  stopWake(fadeMs = 150) {
+    const bus = this.wakeBus;
+    if (!bus || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    bus.gain.cancelScheduledValues(t);
+    bus.gain.setValueAtTime(bus.gain.value, t);
+    bus.gain.linearRampToValueAtTime(0.0001, t + fadeMs / 1000);
+    this.wakeBus = null;
+  }
+
+  // waking up (T s, the intro's length), each hit on its step: two low heartbeat thumps with the ember,
+  // rising air and stardust while the scan lights the globe, a bell climbing as the ring draws itself,
+  // a tiny ping as each blade's LEDs come on, and a warm bright chord when she flashes awake
+  wakeUp(T) {
+    const t0 = this.ctx.currentTime, at = p => t0 + p * T;
+    this.bus = this.newWakeBus();
+    try {
+      for (const [p, k] of [[0.078, 0.07], [0.195, 0.055]]) {
+        const start = at(p) - 0.02;
+        const thump = this.tone(midi(50), start, 0.22, k, { attack: 0.015, send: 0.1 });
+        thump.frequency.exponentialRampToValueAtTime(midi(45), start + 0.235);
+        this.bell(midi(62), at(p), 0.25, k * 0.35, { bright: 0.4, detune: 0, send: 0.2 });
+      }
+      this.air(at(0.2), 0.3 * T, 0.035, 500, 6500, { attack: 0.08, q: 1.2 });
+      this.dust(at(0.24), 0.25 * T, 6, 0.018, 81, 93);
+      [74, 78, 81, 85].forEach((n, i) => this.bell(midi(n), at(0.45 + i * 0.05), 0.3, 0.05, { send: 0.4 }));
+      for (let i = 0; i < 8; i++) {
+        this.bell(midi([86, 88, 90, 93][i % 4]), at(0.64 + i * 0.03), 0.08, 0.022, { ratio: 2, bright: 0.5, detune: 0, send: 0.3 });
+      }
+      const top = at(0.86);
+      this.bell(midi(86), top, 1.1, 0.085, { bright: 1.3 });
+      this.bell(midi(93), top + 0.01, 1, 0.05);
+      this.bell(midi(78), top + 0.02, 0.9, 0.035);
+      this.tone(midi(62), top, 1, 0.045, { attack: 0.05, send: 0.3 });
+      this.dust(top + 0.05, 0.6, 6, 0.02);
+    } finally {
+      this.bus = null;
+    }
   }
 
   // spinning: a quick up-and-down twirl
