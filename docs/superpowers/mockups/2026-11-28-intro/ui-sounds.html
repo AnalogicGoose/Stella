@@ -1,0 +1,155 @@
+<h2>Her new UI sounds</h2>
+<p class="subtitle"><b>Turn your sound on.</b> Each one is low, built from her palette (glass bells, a little air, D lydian, soft echo). Try them in the little mock UI, or with the plain buttons. Control-room ones are the quietest. Tell me any you'd change ("send is too bright", "toggles quieter").</p>
+<p>Volume <input type="range" id="vol" min="0" max="1" step="0.05" value="0.7" style="vertical-align:middle"> <span class="label">(her default is 70%)</span></p>
+
+<style>
+  .ui-row { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; margin: 10px 0 18px; }
+  .stage { position: relative; width: 340px; height: 230px; border-radius: 14px; background: linear-gradient(135deg, #2b3a55, #3b2f4f); overflow: hidden; }
+  .star { position: absolute; left: 150px; top: 70px; width: 64px; height: 64px; border-radius: 50%; cursor: pointer;
+    background: radial-gradient(circle, #eef4ff 0 18%, #7aa6ff 30%, rgba(60,80,200,.0) 46%), conic-gradient(from 0deg, #f6dc9c, #f2b8c6, #b9a4f5, #f2b8c6, #f6dc9c);
+    -webkit-mask: radial-gradient(circle, #000 44%, transparent 46%, transparent 49%, #000 50%, #000 53%, transparent 55%); mask: radial-gradient(circle, #000 44%, transparent 46%, transparent 49%, #000 50%, #000 53%, transparent 55%); }
+  .bubble-menu { position: absolute; left: 92px; top: 148px; display: flex; gap: 10px; transition: opacity .15s, transform .15s; }
+  .bubble-menu.hide { opacity: 0; transform: translateY(6px); pointer-events: none; }
+  .pill { border-radius: 999px; padding: 7px 16px; background: rgba(22,16,48,.92); color: #efe9ff; border: 1px solid rgba(242,184,198,.6); cursor: pointer; font: 13px system-ui; }
+  .chat { position: absolute; left: 14px; right: 14px; bottom: 12px; display: flex; gap: 8px; }
+  .chat input { flex: 1; border-radius: 999px; border: 1px solid rgba(242,184,198,.5); background: rgba(22,16,48,.9); color: #efe9ff; padding: 7px 12px; font: 13px system-ui; }
+  .chat button { border-radius: 999px; border: 0; background: #f6dc9c; color: #2a1d3d; padding: 0 14px; cursor: pointer; font: 600 13px system-ui; }
+  .reply { position: absolute; left: 14px; top: 12px; right: 14px; color: #efe9ff; font: 13px system-ui; min-height: 18px; }
+  .room { width: 300px; border-radius: 14px; background: #191433; color: #efe9ff; padding: 14px 16px; font: 13px system-ui; }
+  .room .row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .sw { width: 36px; height: 20px; border-radius: 999px; background: #3a335c; position: relative; cursor: pointer; transition: background .15s; }
+  .sw::after { content: ''; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #cfc8ef; transition: left .15s; }
+  .sw.on { background: #b9a4f5; } .sw.on::after { left: 19px; background: #fff; }
+  .mic { margin-top: 8px; }
+  .cue-buttons button { margin: 3px 4px 3px 0; }
+</style>
+
+<div class="ui-row">
+  <div class="stage" id="stage">
+    <div class="reply" id="reply"></div>
+    <div class="star" id="star" title="Left-click her"></div>
+    <div class="bubble-menu hide" id="menu"><button class="pill" data-pick="chat">💬 Chat</button><button class="pill" data-pick="voice">🎙 Voice</button></div>
+    <div class="chat"><input id="msg" value="What's on my calendar today?"><button id="send">Send</button></div>
+  </div>
+  <div>
+    <div class="room" id="room" hidden>
+      <b>Control room</b>
+      <div class="row">Gaming mode <div class="sw"></div></div>
+      <div class="row">Talk out loud <div class="sw on"></div></div>
+      <div class="row">Daily review <div class="sw"></div></div>
+      <div class="row">Start with Windows <div class="sw"></div></div>
+    </div>
+    <button class="mock-button" id="openRoom">Open control room</button>
+    <div class="mic"><button class="mock-button" id="talk">🎙 Simulate: you finish talking → she starts thinking</button></div>
+  </div>
+</div>
+
+<h3>Each sound on its own</h3>
+<div class="cue-buttons">
+  <button class="mock-button" data-cue="menuOpen">Left-click → buttons appear</button>
+  <button class="mock-button" data-cue="pickChat">Pick Chat</button>
+  <button class="mock-button" data-cue="pickVoice">Pick Voice</button>
+  <button class="mock-button" data-cue="send">Send a message</button>
+  <button class="mock-button" data-cue="typing">She types (existing blip, unchanged)</button>
+  <button class="mock-button" data-cue="heard">Done listening → thinking</button>
+  <button class="mock-button" data-cue="roomOpen">Open control room</button>
+  <button class="mock-button" data-cue="toggleOn">Setting on</button>
+  <button class="mock-button" data-cue="toggleOff">Setting off</button>
+</div>
+
+<script>
+(() => {
+  // ---------------- sound: the same building blocks as her voice.js ----------------
+  const SCALE = [62, 64, 66, 68, 69, 71, 73, 74, 76, 78, 80, 81, 83, 85, 86, 88, 90, 92, 93, 95, 97, 98];
+  const midi = n => 440 * Math.pow(2, (n - 69) / 12), rand = (a, b) => a + Math.random() * (b - a), pick = a => a[Math.floor(Math.random() * a.length)];
+  let ctx, master, space, noise;
+  function ensure() {
+    if (ctx) return;
+    ctx = new AudioContext();
+    master = ctx.createGain(); master.gain.value = +document.getElementById('vol').value;
+    const shaper = ctx.createWaveShaper(), curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) { const x = i / 1023 * 2 - 1; curve[i] = Math.tanh(x * 1.4) / Math.tanh(1.4); }
+    shaper.curve = curve; master.connect(shaper).connect(ctx.destination);
+    space = ctx.createGain(); space.gain.value = .55;
+    const delay = ctx.createDelay(1); delay.delayTime.value = .19;
+    const fb = ctx.createGain(); fb.gain.value = .38;
+    const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 3800;
+    space.connect(delay).connect(tone).connect(fb).connect(delay); tone.connect(master);
+    const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    noise = buf;
+  }
+  document.getElementById('vol').oninput = e => { if (master) master.gain.value = +e.target.value; };
+  const env = (p, t, a, peak, d) => { p.setValueAtTime(.0001, t); p.exponentialRampToValueAtTime(peak, t + a); p.exponentialRampToValueAtTime(.0001, t + a + d); };
+  function outBus(send) { const g = ctx.createGain(); g.connect(master); if (send > 0) { const s = ctx.createGain(); s.gain.value = send; g.connect(s).connect(space); } return g; }
+  function bell(freq, t, dur, peak, { send = .35, ratio = 3.5, bright = 1.2, detune = 5, attack = .004 } = {}) {
+    const g = ctx.createGain(); env(g.gain, t, attack, peak, dur); g.connect(outBus(send));
+    for (const cents of detune ? [0, detune] : [0]) {
+      const car = ctx.createOscillator(), mod = ctx.createOscillator(), depth = ctx.createGain();
+      car.frequency.setValueAtTime(freq, t); car.detune.setValueAtTime(cents, t); mod.frequency.setValueAtTime(freq * ratio, t);
+      depth.gain.setValueAtTime(freq * bright, t); depth.gain.exponentialRampToValueAtTime(Math.max(1, freq * .02), t + Math.min(dur, .25));
+      mod.connect(depth).connect(car.frequency);
+      const lv = ctx.createGain(); lv.gain.value = detune ? .5 : 1; car.connect(lv).connect(g);
+      car.start(t); mod.start(t); car.stop(t + attack + dur + .05); mod.stop(t + attack + dur + .05);
+    }
+  }
+  function tone(freq, t, dur, peak, { send = .25, attack = .01, to } = {}) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(freq, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + attack + dur);
+    env(g.gain, t, attack, peak, dur); o.connect(g).connect(outBus(send)); o.start(t); o.stop(t + attack + dur + .05);
+  }
+  function air(t, dur, peak, from, to, { q = .8, attack = .05, send = .2 } = {}) {
+    const src = ctx.createBufferSource(); src.buffer = noise;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = q;
+    bp.frequency.setValueAtTime(from, t); bp.frequency.exponentialRampToValueAtTime(to, t + attack + dur);
+    const g = ctx.createGain(); env(g.gain, t, attack, peak, dur);
+    src.connect(bp).connect(g).connect(outBus(send)); src.start(t, rand(0, .4)); src.stop(t + attack + dur + .05);
+  }
+  function dust(t, span, count, peak, lo = 86, hi = 98) {
+    const notes = SCALE.filter(n => n >= lo && n <= hi);
+    for (let i = 0; i < count; i++) bell(midi(pick(notes)), t + rand(0, span), rand(.12, .3), peak * rand(.5, 1), { send: .5, ratio: 5.1, bright: .6, detune: 0 });
+  }
+
+  // Levels: her usual cues peak ~.05–.09. UI cues ~.025–.04. Control room ~.012–.018.
+  const CUES = {
+    // left-click: two tiny bells opening upward, with a breath of air (the two buttons appearing)
+    menuOpen(t) { air(t, .12, .012, 1200, 3200, { attack: .03, q: 1.5 }); bell(midi(81), t, .16, .03, { bright: .7, send: .25 }); bell(midi(86), t + .06, .2, .028, { bright: .7, send: .3 }); },
+    // pick chat: one clear bead
+    pickChat(t) { bell(midi(88), t, .14, .035, { ratio: 2, bright: .6, detune: 0, send: .25 }); },
+    // pick voice: an open fifth, airier (she's about to listen)
+    pickVoice(t) { bell(midi(81), t, .18, .03, { bright: .6, send: .3 }); bell(midi(88), t + .05, .22, .026, { bright: .6, send: .35 }); air(t + .02, .15, .01, 2000, 5000, { attack: .04 }); },
+    // send: a quick upward flick of air and a small high bell, like it flies to her
+    send(t) { air(t, .14, .02, 900, 4500, { attack: .03, q: 1.3 }); bell(midi(90), t + .07, .16, .028, { ratio: 2, bright: .5, detune: 0, send: .4 }); },
+    // existing blip, a few in a row as if typing
+    typing(t) { [0, .07, .15, .21, .3, .38].forEach(d => bell(midi(pick([74, 76, 78, 81, 83, 86])), t + d, rand(.05, .08), .045, { send: .12, ratio: 2, bright: .5, detune: 0 })); },
+    // done listening → thinking: two bells settling down + a soft low hum ("got it")
+    heard(t) { bell(midi(86), t, .16, .032, { bright: .6, send: .3 }); bell(midi(81), t + .08, .3, .03, { bright: .5, send: .35 }); tone(midi(62), t + .06, .35, .018, { attack: .05, send: .2 }); },
+    // control room opens: a soft swell and a gentle open chord
+    roomOpen(t) { air(t, .25, .01, 500, 2200, { attack: .08, q: .9 }); bell(midi(74), t + .04, .35, .018, { bright: .5, send: .35 }); bell(midi(81), t + .07, .35, .016, { bright: .5, send: .35 }); },
+    // toggles: a tiny glass tick, higher for on, lower for off
+    toggleOn(t) { bell(midi(90), t, .07, .015, { ratio: 2, bright: .4, detune: 0, send: .12 }); bell(midi(93), t + .035, .08, .012, { ratio: 2, bright: .4, detune: 0, send: .12 }); },
+    toggleOff(t) { bell(midi(86), t, .07, .014, { ratio: 2, bright: .4, detune: 0, send: .12 }); bell(midi(81), t + .035, .08, .011, { ratio: 2, bright: .4, detune: 0, send: .12 }); },
+  };
+  const play = name => { ensure(); ctx.resume(); CUES[name](ctx.currentTime + .02); };
+  document.querySelectorAll('[data-cue]').forEach(b => b.onclick = () => play(b.dataset.cue));
+
+  // mock UI
+  const menu = document.getElementById('menu'), reply = document.getElementById('reply');
+  document.getElementById('star').onclick = () => { const show = menu.classList.contains('hide'); menu.classList.toggle('hide'); if (show) play('menuOpen'); };
+  menu.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { menu.classList.add('hide'); play(b.dataset.pick === 'chat' ? 'pickChat' : 'pickVoice'); if (b.dataset.pick === 'chat') document.getElementById('msg').focus(); });
+  let typingTimer;
+  document.getElementById('send').onclick = () => {
+    play('send'); clearInterval(typingTimer); reply.textContent = '';
+    const text = 'You have a dentist appointment at 15:00, then nothing after.';
+    let i = 0;
+    setTimeout(() => { typingTimer = setInterval(() => {
+      i += 3; reply.textContent = text.slice(0, i);
+      ensure(); bell(midi(pick([74, 76, 78, 81, 83, 86])), ctx.currentTime, rand(.05, .08), .045, { send: .12, ratio: 2, bright: .5, detune: 0 });
+      if (i >= text.length) clearInterval(typingTimer);
+    }, 55); }, 700);
+  };
+  document.getElementById('talk').onclick = () => play('heard');
+  document.getElementById('openRoom').onclick = () => { const r = document.getElementById('room'); r.hidden = !r.hidden; if (!r.hidden) play('roomOpen'); };
+  document.querySelectorAll('.sw').forEach(s => s.onclick = () => { s.classList.toggle('on'); play(s.classList.contains('on') ? 'toggleOn' : 'toggleOff'); });
+})();
+</script>

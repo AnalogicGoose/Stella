@@ -13,7 +13,7 @@ While at it, the owner wants a few low UI sounds "to add life to the UI", and tw
 
 ## Goals
 
-1. **Wake-up intro "Powering on"** (owner picked mockup A, `.superpowers/brainstorm/1059-1795892016/content/intro-wake.html`),
+1. **Wake-up intro "Powering on"** (owner picked mockup A, `docs/superpowers/mockups/2026-11-28-intro/intro-wake.html`),
    about **1.8 s**, drawn live by her real renderer, at every visible launch.
 2. **Intro sound "Power-on"** (owner picked option 1, `intro-sound.html`), timed to each step of the animation.
 3. **UI sounds** (owner approved the set as heard in `ui-sounds.html`) for: left-click menu opening, picking

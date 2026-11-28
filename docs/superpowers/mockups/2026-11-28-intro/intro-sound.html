@@ -1,0 +1,258 @@
+<h2>Which sound should go with her wake-up?</h2>
+<p class="subtitle">Same animation as A (powering on). <b>Turn your sound on</b> and click a button to play it with that sound. Each sound is built from her real palette (glass bells, stardust, air, D lydian, soft echo), and the timing follows each step.</p>
+<p>
+  <button class="mock-button" data-snd="power">▶ 1 · Power-on (follows every step)</button>
+  <button class="mock-button" data-snd="soft">▶ 2 · Soft wake (breath + one chord)</button>
+  <button class="mock-button" data-snd="none">▶ No sound</button>
+</p>
+<p>
+  Speed <input type="range" id="speed" min="0.6" max="1.8" step="0.1" value="1" style="vertical-align:middle">
+  <span id="dur" class="label"></span>
+  &nbsp; Volume <input type="range" id="vol" min="0" max="1" step="0.05" value="0.7" style="vertical-align:middle">
+</p>
+
+<div class="options">
+  <div class="option" data-choice="power" onclick="toggleSelect(this)"><div class="letter">1</div><div class="content"><h3>Power-on</h3><p>Two soft low heartbeat thumps → a rising shimmer of air and stardust during the scan → a bell climbing as the ring draws → tiny pings as each blade lights → a bright warm chord when she flashes awake.</p></div></div>
+  <div class="option" data-choice="soft" onclick="toggleSelect(this)"><div class="letter">2</div><div class="content"><h3>Soft wake</h3><p>Calmer: one long breath of air rising under the whole thing, and a single warm chord with a sprinkle of stardust when the blades open.</p></div></div>
+</div>
+
+<div class="mockup"><div class="mockup-body" style="padding:0"><canvas id="cv" width="760" height="300"></canvas></div></div>
+
+<script>
+(() => {
+  const TAU = Math.PI * 2, lerp = (a, b, t) => a + (b - a) * t, cl = t => Math.max(0, Math.min(1, t));
+  const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  const out = t => 1 - Math.pow(1 - t, 3);
+  const back = t => { const c1 = 2.2, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+  const seg = (t, a, b) => cl((t - a) / (b - a));
+  const BASE = 1.8;
+  let speed = 1;
+  const speedEl = document.getElementById('speed'), durEl = document.getElementById('dur');
+  const showDur = () => durEl.textContent = (BASE * speed).toFixed(1) + ' s';
+  speedEl.oninput = () => { speed = +speedEl.value; showDur(); };
+  showDur();
+  const globe = Array.from({ length: 150 }, (_, i) => ({ lat: Math.acos(1 - 2 * (i + .5) / 150), lon: i * 2.39996, r: Math.random() }));
+  const sticks = [0, 1, 2, 3].map(i => i * TAU / 4), blades = sticks.map(a => a + TAU / 8);
+  const motes = Array.from({ length: 18 }, () => ({ a: Math.random() * TAU, r: .58 + Math.random() * .35, s: (Math.random() - .5) * .3, z: Math.random() }));
+
+  function wedge(ctx, x, y, a, rin, rout, w, fill) {
+    const p = (r, ang) => [x + Math.cos(ang) * r, y + Math.sin(ang) * r];
+    const dw = w / rin, [ax, ay] = p(rin, a - dw), [bx, by] = p(rin, a + dw), [tx, ty] = p(rout, a);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(tx, ty); ctx.lineTo(bx, by); ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  }
+
+  // s: { ember, inner, scan (0..1 top→bottom; or fade), ring (arc 0..1), ringA, blade (0..1+ length), leds (0..1), motes, spin, flash }
+  function draw(ctx, x, y, u, s, t) {
+    const spinB = s.spin, spinG = s.spin * 1.6;
+    // halo
+    if (s.inner > 0.01) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, u * 1.05);
+      g.addColorStop(0, `rgba(14,10,38,${.85 * s.inner})`); g.addColorStop(.6, `rgba(14,10,38,${.6 * s.inner})`); g.addColorStop(1, 'rgba(14,10,38,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, u * 1.05, 0, TAU); ctx.fill();
+    }
+    // blades + sticks
+    if (s.blade > 0.005) {
+      ctx.save(); ctx.shadowColor = 'rgba(150,120,255,.85)'; ctx.shadowBlur = 8 + 10 * s.flash;
+      const L = s.blade;
+      sticks.forEach((a, i) => {
+        const on = s.leds * 8 > i * 2 + 1 ? 1 : .15;
+        ctx.globalAlpha = on * cl(L * 3);
+        wedge(ctx, x, y, a + spinB * .8, u * .5, u * lerp(.5, .78, L), u * .08, 'rgba(99,102,241,.9)');
+      });
+      blades.forEach((a, i) => {
+        const on = s.leds * 8 > i * 2 ? 1 : .15;
+        ctx.globalAlpha = on * cl(L * 3);
+        const gr = ctx.createRadialGradient(x, y, u * .5, x, y, u * lerp(.5, .97, L) + 1);
+        gr.addColorStop(0, 'rgba(139,92,246,.95)'); gr.addColorStop(1, 'rgba(196,170,255,.95)');
+        wedge(ctx, x, y, a + spinB, u * .5, u * lerp(.5, .97, L), u * .17, gr);
+      });
+      ctx.restore(); ctx.globalAlpha = 1;
+    }
+    // ring
+    if (s.ring > 0.005) {
+      const ringR = u * .43, start = -Math.PI / 2;
+      const cg = ctx.createConicGradient ? ctx.createConicGradient(t * .2, x, y) : null;
+      if (cg) [[0, '#f6dc9c'], [.22, '#f2b8c6'], [.45, '#b9a4f5'], [.62, '#f2b8c6'], [.8, '#f6dc9c'], [1, '#f6dc9c']].forEach(([o, c]) => cg.addColorStop(o, c));
+      ctx.save(); ctx.globalAlpha = s.ringA; ctx.strokeStyle = cg || '#f2b8c6'; ctx.lineWidth = Math.max(1.2, u * .035); ctx.lineCap = 'round';
+      ctx.shadowColor = '#f2b8c6'; ctx.shadowBlur = 6 + 14 * s.flash;
+      ctx.beginPath(); ctx.arc(x, y, ringR, start, start + TAU * s.ring); ctx.stroke();
+      if (s.ring < 1) { // bright head while it draws
+        const hx = x + Math.cos(start + TAU * s.ring) * ringR, hy = y + Math.sin(start + TAU * s.ring) * ringR;
+        ctx.fillStyle = '#fff4d8'; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(hx, hy, u * .035, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+    // inner light
+    if (s.inner > 0.01) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, u * .36);
+      const k = s.inner * (.95 + .25 * s.flash);
+      g.addColorStop(0, `rgba(235,245,255,${k})`); g.addColorStop(.45, `rgba(120,170,255,${k * .55})`); g.addColorStop(1, 'rgba(60,100,255,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, u * .36, 0, TAU); ctx.fill();
+    }
+    // globe dots (scan: revealed top to bottom; fade: all at once)
+    const gr = u * .34;
+    for (const d of globe) {
+      const lon = d.lon + spinG, sx = Math.sin(d.lat) * Math.cos(lon), sz = Math.sin(d.lat) * Math.sin(lon), sy = Math.cos(d.lat);
+      const yy = sy * Math.cos(-.35) - sz * Math.sin(-.35), zz = sy * Math.sin(-.35) + sz * Math.cos(-.35);
+      let a;
+      if (s.scanMode) { const edge = lerp(-1.15, 1.15, s.scan); a = cl((edge - yy) * 6); const lead = Math.exp(-Math.pow((edge - yy) * 7, 2)); a = Math.min(1, a + lead); if (lead > .5) { ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fillRect(x + sx * gr - 1, y + yy * gr - 1, 2, 2); continue; } }
+      else a = cl(s.scan * 1.4 - d.r * .4);
+      if (a < .02) continue;
+      ctx.fillStyle = zz > 0 ? `rgba(188,211,255,${.9 * a})` : `rgba(79,124,255,${.45 * a})`;
+      ctx.fillRect(x + sx * gr - .6, y + yy * gr - .6, zz > 0 ? 1.4 : 1, zz > 0 ? 1.4 : 1);
+    }
+    // ember
+    if (s.ember > 0.01) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, u * .16 * s.emberSize);
+      g.addColorStop(0, `rgba(255,248,230,${s.ember})`); g.addColorStop(.4, `rgba(246,220,156,${s.ember * .7})`); g.addColorStop(1, 'rgba(242,184,198,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, u * .16 * s.emberSize, 0, TAU); ctx.fill();
+    }
+    // drifting dots
+    const n = Math.round(18 * s.motes);
+    motes.slice(0, n).forEach(m => {
+      const a = m.a + t * m.s, r = u * lerp(.45, m.r, out(s.motes)) + Math.sin(t * .7 + m.z * 9) * u * .02;
+      ctx.fillStyle = `rgba(126,166,255,${(.45 + .3 * Math.sin(t * 1.3 + m.z * 7)) * s.motes})`;
+      ctx.beginPath(); ctx.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, Math.max(.8, u * .022), 0, TAU); ctx.fill();
+    });
+  }
+
+  // Timelines over p = 0..1 of the whole intro (1.8 s × speed). After p = 1 she idles.
+  const TL = {
+    boot(p, t) {
+      const beat = q => Math.exp(-Math.pow((q - .3) * 9, 2)) + .8 * Math.exp(-Math.pow((q - .75) * 9, 2));
+      const e = seg(p, 0, .26), scan = seg(p, .2, .5), ring = seg(p, .45, .66), blade = seg(p, .62, .86), settle = seg(p, .84, 1);
+      return {
+        ember: p < .32 ? .25 + .75 * beat(e) : Math.max(0, 1 - seg(p, .32, .45)) * .9,
+        emberSize: p < .32 ? .6 + .7 * beat(e) : 1.3,
+        inner: p < .22 ? 0 : (Math.random() < .25 && p < .32 ? .3 : out(seg(p, .22, .4))), // flicker on
+        scanMode: true, scan,
+        ring: out(ring), ringA: 1,
+        blade: blade > 0 ? back(blade) : 0, leds: seg(p, .64, .9),
+        motes: seg(p, .78, 1),
+        spin: t * .22 + (p < 1 ? 0 : 0) + 1.4 * out(settle) - (p >= 1 ? 0 : 0),
+        flash: Math.exp(-Math.pow((p - .86) * 10, 2)),
+      };
+    },
+    gentle(p, t) {
+      const breath = seg(p, 0, .4), fadeIn = seg(p, .25, .6), unfurl = seg(p, .5, .9), relax = seg(p, .78, 1);
+      const stretch = unfurl > 0 ? out(unfurl) * 1.14 - .14 * ease(relax) : 0;
+      return {
+        ember: .9 * Math.sin(breath * Math.PI) * (1 - fadeIn * .6), emberSize: .5 + 1.4 * out(breath),
+        inner: ease(seg(p, .15, .55)),
+        scanMode: false, scan: ease(fadeIn),
+        ring: 1, ringA: ease(fadeIn),
+        blade: stretch, leds: 1,
+        motes: seg(p, .7, 1),
+        spin: t * .22 * ease(seg(p, .4, 1)) ,
+        flash: .5 * Math.exp(-Math.pow((p - .8) * 8, 2)),
+      };
+    },
+  };
+
+  // ---------------- sound: the same building blocks as her voice.js ----------------
+  const SCALE = [62, 64, 66, 68, 69, 71, 73, 74, 76, 78, 80, 81, 83, 85, 86, 88, 90, 92, 93, 95, 97, 98];
+  const midi = n => 440 * Math.pow(2, (n - 69) / 12), rand = (a, b) => a + Math.random() * (b - a), pick = a => a[Math.floor(Math.random() * a.length)];
+  let ctx, master, space, noise;
+  function ensure() {
+    if (ctx) return;
+    ctx = new AudioContext();
+    master = ctx.createGain(); master.gain.value = +document.getElementById('vol').value;
+    const shaper = ctx.createWaveShaper(), curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) { const x = i / 1023 * 2 - 1; curve[i] = Math.tanh(x * 1.4) / Math.tanh(1.4); }
+    shaper.curve = curve; master.connect(shaper).connect(ctx.destination);
+    space = ctx.createGain(); space.gain.value = .55;
+    const delay = ctx.createDelay(1); delay.delayTime.value = .19;
+    const fb = ctx.createGain(); fb.gain.value = .38;
+    const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 3800;
+    space.connect(delay).connect(tone).connect(fb).connect(delay); tone.connect(master);
+    const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    noise = buf;
+  }
+  document.getElementById('vol').oninput = e => { if (master) master.gain.value = +e.target.value; };
+  const env = (p, t, a, peak, d) => { p.setValueAtTime(.0001, t); p.exponentialRampToValueAtTime(peak, t + a); p.exponentialRampToValueAtTime(.0001, t + a + d); };
+  function outBus(send) { const g = ctx.createGain(); g.connect(master); if (send > 0) { const s = ctx.createGain(); s.gain.value = send; g.connect(s).connect(space); } return g; }
+  function bell(freq, t, dur, peak, { send = .35, ratio = 3.5, bright = 1.2, detune = 5, attack = .004 } = {}) {
+    const g = ctx.createGain(); env(g.gain, t, attack, peak, dur); g.connect(outBus(send));
+    for (const cents of detune ? [0, detune] : [0]) {
+      const car = ctx.createOscillator(), mod = ctx.createOscillator(), depth = ctx.createGain();
+      car.frequency.setValueAtTime(freq, t); car.detune.setValueAtTime(cents, t); mod.frequency.setValueAtTime(freq * ratio, t);
+      depth.gain.setValueAtTime(freq * bright, t); depth.gain.exponentialRampToValueAtTime(Math.max(1, freq * .02), t + Math.min(dur, .25));
+      mod.connect(depth).connect(car.frequency);
+      const lv = ctx.createGain(); lv.gain.value = detune ? .5 : 1; car.connect(lv).connect(g);
+      car.start(t); mod.start(t); car.stop(t + attack + dur + .05); mod.stop(t + attack + dur + .05);
+    }
+  }
+  function tone(freq, t, dur, peak, { send = .25, attack = .01, to } = {}) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(freq, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + attack + dur);
+    env(g.gain, t, attack, peak, dur); o.connect(g).connect(outBus(send)); o.start(t); o.stop(t + attack + dur + .05);
+  }
+  function air(t, dur, peak, from, to, { q = .8, attack = .05, send = .2 } = {}) {
+    const src = ctx.createBufferSource(); src.buffer = noise;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = q;
+    bp.frequency.setValueAtTime(from, t); bp.frequency.exponentialRampToValueAtTime(to, t + attack + dur);
+    const g = ctx.createGain(); env(g.gain, t, attack, peak, dur);
+    src.connect(bp).connect(g).connect(outBus(send)); src.start(t, rand(0, .4)); src.stop(t + attack + dur + .05);
+  }
+  function dust(t, span, count, peak, lo = 86, hi = 98) {
+    const notes = SCALE.filter(n => n >= lo && n <= hi);
+    for (let i = 0; i < count; i++) bell(midi(pick(notes)), t + rand(0, span), rand(.12, .3), peak * rand(.5, 1), { send: .5, ratio: 5.1, bright: .6, detune: 0 });
+  }
+
+  // T: seconds for the whole intro; every hit is placed on the animation's own step times
+  const SOUNDS = {
+    power(t0, T) {
+      const at = p => t0 + p * T;
+      // heartbeat: the ember's two beats (p .078 and .195)
+      [[.078, .07], [.195, .055]].forEach(([p, k]) => { tone(midi(50), at(p) - .02, .22, k, { to: midi(45), attack: .015, send: .1 }); bell(midi(62), at(p), .25, k * .35, { bright: .4, detune: 0, send: .2 }); });
+      // scan: rising air and a scatter of dust following the line down the globe
+      air(at(.2), .3 * T, .035, 500, 6500, { attack: .08, q: 1.2 });
+      dust(at(.24), .25 * T, 6, .018, 81, 93);
+      // ring: a bell climbs as it draws itself around
+      [74, 78, 81, 85].forEach((n, i) => bell(midi(n), at(.45 + i * .05), .3, .05, { send: .4 }));
+      // blades: a tiny ping as each LED blinks on
+      for (let i = 0; i < 8; i++) bell(midi([86, 88, 90, 93][i % 4]), at(.64 + i * .03), .08, .022, { ratio: 2, bright: .5, detune: 0, send: .3 });
+      // awake: the flash
+      const top = at(.86);
+      bell(midi(86), top, 1.1, .085, { bright: 1.3 }); bell(midi(93), top + .01, 1, .05); bell(midi(78), top + .02, .9, .035);
+      tone(midi(62), top, 1, .045, { attack: .05, send: .3 });
+      dust(top + .05, .6, 6, .02);
+    },
+    soft(t0, T) {
+      const at = p => t0 + p * T;
+      air(at(0), .8 * T, .04, 300, 4200, { attack: .4 * T, q: .7, send: .3 });
+      tone(midi(62), at(.1), .7 * T, .03, { attack: .35 * T, send: .3 });
+      const top = at(.84);
+      bell(midi(74), top, 1.2, .06, { bright: .9 }); bell(midi(81), top + .03, 1.1, .05); bell(midi(86), top + .06, 1, .05);
+      dust(top + .1, .6, 5, .018);
+    },
+    none() {},
+  };
+
+  // ---------------- player ----------------
+  const cv = document.getElementById('cv'), c2 = cv.getContext('2d'), W = cv.width, H = cv.height;
+  cv.style.width = '100%'; cv.style.display = 'block';
+  let start = Infinity, playing = 'none';
+  document.querySelectorAll('[data-snd]').forEach(b => b.onclick = () => {
+    playing = b.dataset.snd;
+    const T = BASE * speed;
+    if (playing !== 'none') { ensure(); ctx.resume(); SOUNDS[playing](ctx.currentTime + .4, T); }
+    start = performance.now() + 400;
+  });
+  function frame(now) {
+    const dur = BASE * speed * 1000, el = now - start, p = cl(el / dur), t = Math.max(0, el) / 1000;
+    c2.clearRect(0, 0, W, H);
+    const bg = c2.createLinearGradient(0, 0, W, H); bg.addColorStop(0, '#2b3a55'); bg.addColorStop(1, '#3b2f4f');
+    c2.fillStyle = bg; c2.fillRect(0, 0, W, H);
+    c2.fillStyle = 'rgba(255,255,255,.06)'; c2.fillRect(60, 34, 320, 180);
+    c2.fillStyle = 'rgba(10,10,20,.75)'; c2.fillRect(0, H - 30, W, 30);
+    c2.fillStyle = 'rgba(255,255,255,.35)'; c2.font = '11px system-ui'; c2.fillText('08:31', W - 42, H - 11);
+    if (el >= 0) draw(c2, 540, 130, 88, TL.boot(p, t), t);
+    c2.fillStyle = 'rgba(255,255,255,.5)'; c2.font = '11px system-ui';
+    c2.fillText(start === Infinity ? 'press a play button' : el < 0 ? 'starting…' : p < 1 ? t.toFixed(1) + ' s' : 'awake', 12, 18);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
