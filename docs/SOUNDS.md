@@ -28,6 +28,22 @@ Hear them all in the sound lab: run `python -m http.server 8765` in the repo roo
 | `dance` | She spins or dances |
 | `curl-up` | You put her away: she curls up in the corner |
 | `unfurl` | She comes back out of her corner |
+| `wake-up` | She wakes up at launch: heartbeat thumps, a rising scan shimmer, a bell climbing with the ring, LED pings, a warm chord as she flashes awake (cut short with a fade if you click her) |
+
+### UI sounds
+
+Low, just a little life. Overlay ones stay quiet while she is speaking aloud; the control room's are the quietest of all.
+
+| Cue | When it plays |
+| --- | --- |
+| `menu-open` | Left-click: her talk menu (chat / voice) appears |
+| `pick-chat` / `pick-voice` | You pick chat or voice in that menu |
+| `send` | You send a chat message |
+| `heard` | She stops listening to a voice request and starts thinking |
+| `room-open` | The control room opens |
+| `toggle-on` / `toggle-off` | You switch a control-room setting on / off (mute button included) |
+
+The typing `blip` while she writes an answer is unchanged.
 
 Motion sounds (`listen` and everything from `chime` down) are mapped in `MOTION_CUES`
 (`src/renderer/js/stella/motions.js`). They stay quiet while she is speaking aloud, and her frequent

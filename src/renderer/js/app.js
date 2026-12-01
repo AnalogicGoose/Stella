@@ -2,6 +2,7 @@ import { SpeechPlayer } from './speech-output.js';
 import { Stella } from './stella/stella.js';
 import { isPoint } from './stella/focus.js';
 import { clampToView } from './stella/wander.js';
+import { wakeReady } from './stella/wake.js';
 import { Companion } from './companion.js';
 import { Panel } from './panel.js';
 import { Voice } from './voice.js';
@@ -246,6 +247,7 @@ async function boot() {
   voiceCall = new VoiceCall({ host, speaker: voice.spoken, history: chat,
     indicator: document.getElementById('voice-indicator'),
     onThinking: on => stella.setChatThinking(on),
+    onHeard: () => voice.play('heard', { ambient: true }),
     onStart: async checkIn => {
       if (!voice.spoken.enabled) throw Error('Enable spoken replies in Sound settings first.');
       commandListener?.pause();
@@ -392,7 +394,7 @@ async function boot() {
       } else voice.spoken.speakProactive(text, voiceUntil, canPlay, mood);
     }
   });
-  new FullscreenPresence({ stella, host, onChange: () => {
+  const presence = new FullscreenPresence({ stella, host, onChange: () => {
     ++pointerRevision;
     // Main can override click-through during a transition; resend even when
     // the renderer cache thinks nothing changed, including rapid reversals.
@@ -521,7 +523,7 @@ async function boot() {
       // --dev helpers
       case 'intro': // her entrance again, as when she starts
         panel.hide();
-        await stella.materialize(stella.spot('post'));
+        await stella.wakeUp(stella.spot('post'));
         break;
       case 'pose':
         if (cmd.still) stella.nextMove = stella.nextGaze = Infinity; // no wandering off mid-test
@@ -553,9 +555,11 @@ async function boot() {
     }
   });
 
-  // entrance: she unfolds where she was left (first run: her post); put away last time, she starts resting in her corner
-  if (config.visible === false) stella.stowNow();
-  else await stella.materialize(knownAnchor ? stella.anchor : stella.spot('post'));
+  // entrance: she wakes up where she was left (first run: her post); every launch starts awake (config.js freshRun).
+  // Her sound engine warms first, so the intro's sound starts on time; a fullscreen app at launch skips the intro.
+  try { voice.ensure(); } catch {}
+  await wakeReady({ known: presence.ready });
+  await stella.wakeUp(knownAnchor ? stella.anchor : stella.spot('post'));
   if (!config.welcomed) host.setConfig({ welcomed: true });
   publishCompanionState();
   host.companionEvent?.('startup');

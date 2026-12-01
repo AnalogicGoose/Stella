@@ -59,6 +59,7 @@ export const Fold = {
 
   // Leaving: what she was doing, held or showing is let go.
   letGoAll() {
+    this.finishWake?.(); // a game, fullscreen or put away mid-intro: she is simply awake, the sound fades
     this.endAct(false);
     this.cancelDrag();
     if (this.focus || this.pointing) { this.focus = this.pointing = null; this.homeToken++; }

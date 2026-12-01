@@ -19,10 +19,10 @@ function isEcho(reply, line) {
 // Voice turns share Stella's backend/history, but never create a chat surface.
 export class VoiceCall {
   constructor({ host, speaker, indicator, history, onStart = async () => {}, onEnd = () => {}, onPromote = () => {},
-    onThinking = () => {},
+    onThinking = () => {}, onHeard = () => {},
     detectorFactory = speechDetector, captureFactory = () => new MicrophoneCapture(),
     idleMs = 60000, now = () => performance.now() }) {
-    Object.assign(this, { host, speaker, indicator, history, onStart, onEnd, onPromote, onThinking, detectorFactory, captureFactory, idleMs, now });
+    Object.assign(this, { host, speaker, indicator, history, onStart, onEnd, onPromote, onThinking, onHeard, detectorFactory, captureFactory, idleMs, now });
     this.revision = 0; this.lastTurn = 0;
     host.onSpeechState(event => this.receive(event));
     host.onChatDelta(({ id, text, delivery }) => {
@@ -244,6 +244,7 @@ export class VoiceCall {
     this.interrupt(); this.clearProbe();
     const generation = this.generation, session = this.id;
     this.keepAlive(); this.state('thinking'); this.acceptSpeech = false;
+    this.onHeard(); // done listening: a soft "got it"
     this.host.speechReset({ id: session, listening: false });
     // Let an interrupted backend finish cancelling before starting the next turn.
     await this.inFlight?.catch(() => {});

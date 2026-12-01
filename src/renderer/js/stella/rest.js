@@ -64,6 +64,7 @@ export const Rest = {
 
   // Put away: off to the corner. Resolves once curled (onStow); a second call joins the first.
   stow() {
+    this.finishWake?.(); // put away mid-intro: awake first, then off to the corner
     if (this.stowed) return Promise.resolve();
     if (this.stowing) return this.stowing;
     const r = this.rest;

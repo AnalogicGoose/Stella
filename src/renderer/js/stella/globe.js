@@ -6,7 +6,7 @@ import {P} from './params.js';
 const DOT_VS = `#version 300 es
 in vec3 aP;
 uniform vec2 uSize, uCenter;
-uniform float uR, uYaw, uPitch, uWavy, uRipple, uPh3, uScan, uSizeK, uMinR, uFade;
+uniform float uR, uYaw, uPitch, uWavy, uRipple, uPh3, uScan, uReveal, uSizeK, uMinR, uFade;
 uniform vec3 uFront, uBack;
 out vec4 vCol;
 out float vRad, vBox;
@@ -26,6 +26,7 @@ void main() {
     a = min(1.0, a + 0.6 * g);
     c = mix(c, vec3(1.0), 0.6 * g);
   }
+  if (uReveal >= 0.0) a *= 1.0 - smoothstep(-0.05, 0.05, y - mix(-1.2, 1.2, uReveal));   // waking: still dark below the scan
   a *= uFade;
   vec2 s = uCenter + vec2(x, y) * r;
   vRad = max(uMinR, (0.7 + front) * uSizeK);
@@ -114,6 +115,7 @@ export class GlobePass {
       gl.uniform1f(u.uWavy, g.wavy); // both phases enter sin() with coefficient 1, so wrapping by 2pi is seamless
       gl.uniform1f(u.uRipple, wrapPhase(g.ripple, TAU)); gl.uniform1f(u.uPh3, wrapPhase(3 * t, TAU));
       gl.uniform1f(u.uScan, g.scan == null ? -1 : g.scan);
+      gl.uniform1f(u.uReveal, g.reveal == null ? -1 : g.reveal);
       gl.uniform1f(u.uSizeK, sc * 1.6 * k); gl.uniform1f(u.uMinR, dotMin * 0.8 * k);
       gl.uniform1f(u.uFade, Math.min(1, fade));
       gl.uniform3fv(u.uFront, FRONT); gl.uniform3fv(u.uBack, BACK);

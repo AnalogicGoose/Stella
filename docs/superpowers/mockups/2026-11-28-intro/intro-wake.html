@@ -1,0 +1,182 @@
+<h2>How should Stella wake up when she starts?</h2>
+<p class="subtitle">Rough sketches, not her real renderer: the timing and the steps are what matter here. Each one plays on load. <b>Click a sketch</b> to replay it (and pick it). Use the speed slider to try shorter or longer.</p>
+<p>
+  <button class="mock-button" id="replay">Replay both</button>
+  &nbsp; Speed <input type="range" id="speed" min="0.6" max="1.8" step="0.1" value="1" style="vertical-align:middle">
+  <span id="dur" class="label"></span>
+  &nbsp; <label><input type="checkbox" id="slow"> slow motion (×4, to see each step)</label>
+</p>
+
+<div class="cards">
+  <div class="card" data-choice="boot" onclick="toggleSelect(this)">
+    <div class="card-image"><canvas data-v="boot" width="380" height="250"></canvas></div>
+    <div class="card-body"><h3>A · Powering on (my proposal)</h3><p>Ember beats twice → globe dots light up top to bottom like a scan → ring draws itself around → blades shoot out with LEDs blinking on → quick spin-up, then she settles.</p></div>
+  </div>
+  <div class="card" data-choice="gentle" onclick="toggleSelect(this)">
+    <div class="card-image"><canvas data-v="gentle" width="380" height="250"></canvas></div>
+    <div class="card-body"><h3>B · Opening her eyes</h3><p>Softer: her inner light swells like a first breath, the globe and ring fade in together, then the blades unfurl in one big stretch (a yawn past full size) and relax back.</p></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const TAU = Math.PI * 2, lerp = (a, b, t) => a + (b - a) * t, cl = t => Math.max(0, Math.min(1, t));
+  const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  const out = t => 1 - Math.pow(1 - t, 3);
+  const back = t => { const c1 = 2.2, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); }; // overshoot
+  const seg = (t, a, b) => cl((t - a) / (b - a));
+  const BASE = 1.8;
+  let speed = 1, slow = false;
+  const speedEl = document.getElementById('speed'), durEl = document.getElementById('dur');
+  const showDur = () => durEl.textContent = (BASE * speed).toFixed(1) + ' s';
+  speedEl.oninput = () => { speed = +speedEl.value; showDur(); replayAll(); };
+  document.getElementById('slow').onchange = e => { slow = e.target.checked; replayAll(); };
+  showDur();
+
+  const globe = Array.from({ length: 150 }, (_, i) => ({ lat: Math.acos(1 - 2 * (i + .5) / 150), lon: i * 2.39996, r: Math.random() }));
+  const sticks = [0, 1, 2, 3].map(i => i * TAU / 4), blades = sticks.map(a => a + TAU / 8);
+  const motes = Array.from({ length: 18 }, () => ({ a: Math.random() * TAU, r: .58 + Math.random() * .35, s: (Math.random() - .5) * .3, z: Math.random() }));
+
+  function wedge(ctx, x, y, a, rin, rout, w, fill) {
+    const p = (r, ang) => [x + Math.cos(ang) * r, y + Math.sin(ang) * r];
+    const dw = w / rin, [ax, ay] = p(rin, a - dw), [bx, by] = p(rin, a + dw), [tx, ty] = p(rout, a);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(tx, ty); ctx.lineTo(bx, by); ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  }
+
+  // s: { ember, inner, scan (0..1 top→bottom; or fade), ring (arc 0..1), ringA, blade (0..1+ length), leds (0..1), motes, spin, flash }
+  function draw(ctx, x, y, u, s, t) {
+    const spinB = s.spin, spinG = s.spin * 1.6;
+    // halo
+    if (s.inner > 0.01) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, u * 1.05);
+      g.addColorStop(0, `rgba(14,10,38,${.85 * s.inner})`); g.addColorStop(.6, `rgba(14,10,38,${.6 * s.inner})`); g.addColorStop(1, 'rgba(14,10,38,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, u * 1.05, 0, TAU); ctx.fill();
+    }
+    // blades + sticks
+    if (s.blade > 0.005) {
+      ctx.save(); ctx.shadowColor = 'rgba(150,120,255,.85)'; ctx.shadowBlur = 8 + 10 * s.flash;
+      const L = s.blade;
+      sticks.forEach((a, i) => {
+        const on = s.leds * 8 > i * 2 + 1 ? 1 : .15;
+        ctx.globalAlpha = on * cl(L * 3);
+        wedge(ctx, x, y, a + spinB * .8, u * .5, u * lerp(.5, .78, L), u * .08, 'rgba(99,102,241,.9)');
+      });
+      blades.forEach((a, i) => {
+        const on = s.leds * 8 > i * 2 ? 1 : .15;
+        ctx.globalAlpha = on * cl(L * 3);
+        const gr = ctx.createRadialGradient(x, y, u * .5, x, y, u * lerp(.5, .97, L) + 1);
+        gr.addColorStop(0, 'rgba(139,92,246,.95)'); gr.addColorStop(1, 'rgba(196,170,255,.95)');
+        wedge(ctx, x, y, a + spinB, u * .5, u * lerp(.5, .97, L), u * .17, gr);
+      });
+      ctx.restore(); ctx.globalAlpha = 1;
+    }
+    // ring
+    if (s.ring > 0.005) {
+      const ringR = u * .43, start = -Math.PI / 2;
+      const cg = ctx.createConicGradient ? ctx.createConicGradient(t * .2, x, y) : null;
+      if (cg) [[0, '#f6dc9c'], [.22, '#f2b8c6'], [.45, '#b9a4f5'], [.62, '#f2b8c6'], [.8, '#f6dc9c'], [1, '#f6dc9c']].forEach(([o, c]) => cg.addColorStop(o, c));
+      ctx.save(); ctx.globalAlpha = s.ringA; ctx.strokeStyle = cg || '#f2b8c6'; ctx.lineWidth = Math.max(1.2, u * .035); ctx.lineCap = 'round';
+      ctx.shadowColor = '#f2b8c6'; ctx.shadowBlur = 6 + 14 * s.flash;
+      ctx.beginPath(); ctx.arc(x, y, ringR, start, start + TAU * s.ring); ctx.stroke();
+      if (s.ring < 1) { // bright head while it draws
+        const hx = x + Math.cos(start + TAU * s.ring) * ringR, hy = y + Math.sin(start + TAU * s.ring) * ringR;
+        ctx.fillStyle = '#fff4d8'; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(hx, hy, u * .035, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+    // inner light
+    if (s.inner > 0.01) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, u * .36);
+      const k = s.inner * (.95 + .25 * s.flash);
+      g.addColorStop(0, `rgba(235,245,255,${k})`); g.addColorStop(.45, `rgba(120,170,255,${k * .55})`); g.addColorStop(1, 'rgba(60,100,255,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, u * .36, 0, TAU); ctx.fill();
+    }
+    // globe dots (scan: revealed top to bottom; fade: all at once)
+    const gr = u * .34;
+    for (const d of globe) {
+      const lon = d.lon + spinG, sx = Math.sin(d.lat) * Math.cos(lon), sz = Math.sin(d.lat) * Math.sin(lon), sy = Math.cos(d.lat);
+      const yy = sy * Math.cos(-.35) - sz * Math.sin(-.35), zz = sy * Math.sin(-.35) + sz * Math.cos(-.35);
+      let a;
+      if (s.scanMode) { const edge = lerp(-1.15, 1.15, s.scan); a = cl((edge - yy) * 6); const lead = Math.exp(-Math.pow((edge - yy) * 7, 2)); a = Math.min(1, a + lead); if (lead > .5) { ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fillRect(x + sx * gr - 1, y + yy * gr - 1, 2, 2); continue; } }
+      else a = cl(s.scan * 1.4 - d.r * .4);
+      if (a < .02) continue;
+      ctx.fillStyle = zz > 0 ? `rgba(188,211,255,${.9 * a})` : `rgba(79,124,255,${.45 * a})`;
+      ctx.fillRect(x + sx * gr - .6, y + yy * gr - .6, zz > 0 ? 1.4 : 1, zz > 0 ? 1.4 : 1);
+    }
+    // ember
+    if (s.ember > 0.01) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, u * .16 * s.emberSize);
+      g.addColorStop(0, `rgba(255,248,230,${s.ember})`); g.addColorStop(.4, `rgba(246,220,156,${s.ember * .7})`); g.addColorStop(1, 'rgba(242,184,198,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, u * .16 * s.emberSize, 0, TAU); ctx.fill();
+    }
+    // drifting dots
+    const n = Math.round(18 * s.motes);
+    motes.slice(0, n).forEach(m => {
+      const a = m.a + t * m.s, r = u * lerp(.45, m.r, out(s.motes)) + Math.sin(t * .7 + m.z * 9) * u * .02;
+      ctx.fillStyle = `rgba(126,166,255,${(.45 + .3 * Math.sin(t * 1.3 + m.z * 7)) * s.motes})`;
+      ctx.beginPath(); ctx.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, Math.max(.8, u * .022), 0, TAU); ctx.fill();
+    });
+  }
+
+  // Timelines over p = 0..1 of the whole intro (1.8 s × speed). After p = 1 she idles.
+  const TL = {
+    boot(p, t) {
+      const beat = q => Math.exp(-Math.pow((q - .3) * 9, 2)) + .8 * Math.exp(-Math.pow((q - .75) * 9, 2));
+      const e = seg(p, 0, .26), scan = seg(p, .2, .5), ring = seg(p, .45, .66), blade = seg(p, .62, .86), settle = seg(p, .84, 1);
+      return {
+        ember: p < .32 ? .25 + .75 * beat(e) : Math.max(0, 1 - seg(p, .32, .45)) * .9,
+        emberSize: p < .32 ? .6 + .7 * beat(e) : 1.3,
+        inner: p < .22 ? 0 : (Math.random() < .25 && p < .32 ? .3 : out(seg(p, .22, .4))), // flicker on
+        scanMode: true, scan,
+        ring: out(ring), ringA: 1,
+        blade: blade > 0 ? back(blade) : 0, leds: seg(p, .64, .9),
+        motes: seg(p, .78, 1),
+        spin: t * .22 + (p < 1 ? 0 : 0) + 1.4 * out(settle) - (p >= 1 ? 0 : 0),
+        flash: Math.exp(-Math.pow((p - .86) * 10, 2)),
+      };
+    },
+    gentle(p, t) {
+      const breath = seg(p, 0, .4), fadeIn = seg(p, .25, .6), unfurl = seg(p, .5, .9), relax = seg(p, .78, 1);
+      const stretch = unfurl > 0 ? out(unfurl) * 1.14 - .14 * ease(relax) : 0;
+      return {
+        ember: .9 * Math.sin(breath * Math.PI) * (1 - fadeIn * .6), emberSize: .5 + 1.4 * out(breath),
+        inner: ease(seg(p, .15, .55)),
+        scanMode: false, scan: ease(fadeIn),
+        ring: 1, ringA: ease(fadeIn),
+        blade: stretch, leds: 1,
+        motes: seg(p, .7, 1),
+        spin: t * .22 * ease(seg(p, .4, 1)) ,
+        flash: .5 * Math.exp(-Math.pow((p - .8) * 8, 2)),
+      };
+    },
+  };
+
+  const players = [];
+  function replayAll() { players.forEach(pl => pl.replay()); }
+  document.getElementById('replay').onclick = replayAll;
+
+  document.querySelectorAll('canvas[data-v]').forEach(cv => {
+    const ctx = cv.getContext('2d'), v = cv.dataset.v, W = cv.width, H = cv.height;
+    cv.style.cursor = 'pointer'; cv.style.width = '100%'; cv.style.display = 'block';
+    let start = performance.now() + 600;
+    const pl = { replay() { start = performance.now() + 400; } };
+    players.push(pl);
+    cv.addEventListener('click', () => pl.replay());
+    function frame(now) {
+      const dur = BASE * speed * 1000 * (slow ? 4 : 1);
+      const el = now - start, p = cl(el / dur), t = Math.max(0, el) / 1000 / (slow ? 4 : 1);
+      ctx.clearRect(0, 0, W, H);
+      const bg = ctx.createLinearGradient(0, 0, W, H); bg.addColorStop(0, '#2b3a55'); bg.addColorStop(1, '#3b2f4f');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(255,255,255,.06)'; ctx.fillRect(40, 28, 200, 130);
+      ctx.fillStyle = 'rgba(10,10,20,.75)'; ctx.fillRect(0, H - 28, W, 28);
+      ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = '10px system-ui'; ctx.fillText('08:31', W - 38, H - 10);
+      if (el >= 0) draw(ctx, 270, 112, 72, TL[v](p, t), t);
+      ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.font = '10px system-ui';
+      ctx.fillText(el < 0 ? 'starting…' : p < 1 ? (t).toFixed(1) + ' s' : 'awake', 10, 16);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  });
+})();
+</script>

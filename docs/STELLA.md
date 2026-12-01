@@ -17,6 +17,10 @@ Voice, personality, memory and abilities are unchanged. The design is in
 
 Rendering is a hybrid: shapes on an offscreen Canvas 2D, then a WebGL finish pass (LEDs, glow, sheen) and a WebGL globe pass. Her canvas is only as big as her (never full screen), and drawing pauses while she is hidden or folded away.
 
+## Waking up
+
+Every visible launch she powers on in about 1.8 s (`src/renderer/js/stella/wake.js`): a lone ember beats twice, her heart flickers on while a scan line lights the globe from top to bottom, the gold-rose ring draws itself around, the blades shoot out a little past full length with their LEDs blinking on one by one (blade, stick, blade, stick…), the dots drift in, she flashes awake and her spin gets a push before it settles. Sound: `wake-up` ([SOUNDS.md](SOUNDS.md)), timed to each step. A click on her (or putting her away) finishes it at once and fades the sound. With a fullscreen app or game open at launch there is no intro and no sound: she shows up later with her usual quick unfold. Reduced motion fades her in instead. She always starts awake: being put away, or game mode, never carries over a restart. In `--dev`, the `intro` command replays it. Design: [the spec](superpowers/specs/2026-11-28-stella-intro-design.md).
+
 ## States
 
 Each state is a target the look eases toward; nothing snaps.
@@ -48,7 +52,7 @@ speed shift, counter-turn, sway, breath pulse, shine wave, dot drift, globe tilt
 
 Ctrl+Alt+C, the tray's "Put her away" or the control room's "Put away" tile (`rest.js`): she glides in a soft arc to the bottom-left corner over 1.5 s, shrinking to 40 % of her size, and over the second half her blades and sticks curl round into a closed bud hugging the ring (`curl` in `scene.js`). Resting, she breathes slowly, her globe and blades crawl at a tenth of their speed, a few dots drift, and about every 9 s she does a sleepy stretch that half-opens the bud. She is drawn at 18 fps while still. Waiting on a permission, her ring warms to gold and her breath quickens; she stays curled.
 
-She is resting but quiet: she still answers "Hey Stella" and voice chat, shows reminders and finished tasks in her bubble above the bud, but starts nothing on her own, and her victory pose, glides and tool reactions are skipped. Putting her away never cuts off a line she is saying. A click on the bud (not a drag, not a hover) brings her back: she unfurls and floats back to where she was. Right-click opens her menu. Typed chat, walkthroughs, pointing, the mission report and the demo bring her out too. Put away when the app last quit, she starts curled in the corner. Sounds: `curl-up` and `unfurl` ([SOUNDS.md](SOUNDS.md)). Reduced motion fades her out where she is and in at the corner, with no arc or stretch.
+She is resting but quiet: she still answers "Hey Stella" and voice chat, shows reminders and finished tasks in her bubble above the bud, but starts nothing on her own, and her victory pose, glides and tool reactions are skipped. Putting her away never cuts off a line she is saying. A click on the bud (not a drag, not a hover) brings her back: she unfurls and floats back to where she was. Right-click opens her menu. Typed chat, walkthroughs, pointing, the mission report and the demo bring her out too. Put away never carries over a restart: she always starts awake. Sounds: `curl-up` and `unfurl` ([SOUNDS.md](SOUNDS.md)). Reduced motion fades her out where she is and in at the corner, with no arc or stretch.
 
 ## Folding away (games, fullscreen)
 

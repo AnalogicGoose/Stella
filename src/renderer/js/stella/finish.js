@@ -130,7 +130,8 @@ export class FinishPass {
     gl.uniform1f(u.uBlur, blur);
     gl.uniform1f(u.uLod, Math.max(0, Math.log2(blur) - 0.5));
     gl.uniform1f(u.uLevels, P.led.levels);
-    gl.uniform4fv(u.uUnlit, UNLIT); gl.uniform4fv(u.uEdge, EDGE);
+    const backing = scene.backing ?? 1;
+    gl.uniform4f(u.uUnlit, UNLIT[0], UNLIT[1], UNLIT[2], UNLIT[3] * backing); gl.uniform4fv(u.uEdge, EDGE);
     for (const b of scene.blades) this.items[b.seed] = b.alpha;
     for (const b of scene.sticks) this.items[b.seed] = b.alpha;
     gl.uniform1fv(u.uItem, this.items);
@@ -145,7 +146,7 @@ export class FinishPass {
     gl.uniform1f(u.uSheenA, P.sheen.alpha);
     gl.uniform3fv(u.uCyan, CYAN); gl.uniform3fv(u.uPink, PINK);
     // The halo folds away with her (fold 0 shown … 1 gone).
-    gl.uniform4f(u.uHalo, HALO[0], HALO[1], HALO[2], P.halo.alpha * (1 - Math.min(1, Math.max(0, scene.fold || 0))));
+    gl.uniform4f(u.uHalo, HALO[0], HALO[1], HALO[2], P.halo.alpha * backing * (1 - Math.min(1, Math.max(0, scene.fold || 0))));
     gl.uniform2f(u.uHaloR, P.halo.inner, P.halo.outer);
     gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

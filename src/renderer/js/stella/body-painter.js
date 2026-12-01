@@ -138,10 +138,18 @@ export class BodyPainter {
       ctx.globalAlpha = clamp(ring.alpha, 0, 1);
       ctx.strokeStyle = cg;
       ctx.lineWidth = Math.max(1.2, 4 * scale);
-      ctx.beginPath(); ctx.arc(cx, cy, rr, 0, TAU); ctx.stroke();
+      const arc = clamp(ring.arc ?? 1, 0, 1), top = -Math.PI / 2;
+      ctx.beginPath();
+      if (arc >= 1) ctx.arc(cx, cy, rr, 0, TAU); else ctx.arc(cx, cy, rr, top, top + TAU * arc);
+      ctx.stroke();
+      if (arc > 0 && arc < 1) { // waking: a bright head where the ring is drawing itself
+        const a = top + TAU * arc;
+        ctx.fillStyle = '#fff4d8';
+        ctx.beginPath(); ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, Math.max(1.2, 4 * scale), 0, TAU); ctx.fill();
+      }
       const g = ctx.createRadialGradient(cx, cy, rr * 0.85, cx, cy, rr * 1.25);
       g.addColorStop(0, 'rgba(240,200,190,0)');
-      const glow = typeof ring.glow === 'number' ? ring.glow : 0.14 * ring.alpha;
+      const glow = (typeof ring.glow === 'number' ? ring.glow : 0.14 * ring.alpha) * arc;   // no halo before the ring is drawn
       g.addColorStop(0.5, `rgba(240,200,190,${clamp(glow, 0, 1).toFixed(4)})`);
       g.addColorStop(1, 'rgba(240,200,190,0)');
       ctx.globalAlpha = 1;

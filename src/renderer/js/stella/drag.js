@@ -13,6 +13,7 @@ export const Drag = {
     const root = this.root;
     if (!root?.addEventListener) return;
     root.addEventListener('pointerdown', e => {
+      this.finishWake?.(); // a click mid-intro: she is simply awake
       if (e.button !== 0 || !this.pointerDown(e.clientX, e.clientY, e.pointerId)) return;
       try { root.setPointerCapture?.(e.pointerId); } catch {}
     });

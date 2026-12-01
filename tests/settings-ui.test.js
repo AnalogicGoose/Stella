@@ -44,16 +44,22 @@ async function controlRoom(config = {}) {
     querySelector: selector => ({ '#content': content, '#notice': notice, '.statusbar': statusbar, '#status': status, '#close': close })[selector],
     querySelectorAll: () => [], addEventListener: (event, handler) => { handlers[event] = handler; } };
   let ready = 0;
-  global.window = { settingsHost: { ready: () => { ready++; }, state: async () => remote.value, onUpdate() {}, action: async (name, value) => { actions.push([name, value]); return { state: remote.value }; },
+  const sounds = { played: [], configs: [], loaded: [] }, hooks = {};
+  global.__roomSounds = sounds;
+  global.window = { settingsHost: { ready: () => { ready++; }, state: async () => remote.value, onUpdate(fn) { hooks.update = fn; },
+    onShown(fn) { hooks.shown = fn; }, listSounds: async () => [{ name: 'room-open', url: 'stella://usersounds/room-open.wav' }], action: async (name, value) => { actions.push([name, value]); return { state: remote.value }; },
     patch: patch => { const job = deferred(); changes.push(patch); saves.push(job); return job.promise.then(() => {
       remote.value = { ...remote.value, config: { ...remote.value.config, ...patch } }; return remote.value;
     }); } } };
   const schema = uri(source('settings-schema.js'));
-  await import(uri(source('settings.js').replace("'./settings-queue.js'", `'${uri(source('settings-queue.js'))}'`).replace("'./settings-schema.js'", `'${schema}'`) + `\n//${Math.random()}`));
+  const soundStub = uri(`export const roomSounds = () => ({ configure: c => globalThis.__roomSounds.configs.push(c),
+    play: cue => globalThis.__roomSounds.played.push(cue), load: list => globalThis.__roomSounds.loaded.push(list) });`);
+  await import(uri(source('settings.js').replace("'./settings-queue.js'", `'${uri(source('settings-queue.js'))}'`).replace("'./settings-schema.js'", `'${schema}'`)
+    .replace("'./settings-sounds.js'", `'${soundStub}'`) + `\n//${Math.random()}`));
   await tick();
   const click = attrs => handlers.click({ target: { closest: selector => { const name = selector.match(/^\[data-([a-z-]+)/)?.[1];
     return name && attrs[name] !== undefined ? { dataset: { [name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())]: attrs[name] } } : null; } } });
-  return { handlers, saves, changes, actions, content, status, notice, click, remote, readyCalls: () => ready, get renders() { return renders; } };
+  return { handlers, saves, changes, actions, content, status, notice, click, remote, sounds, hooks, readyCalls: () => ready, get renders() { return renders; } };
 }
 
 test('quick controls and every section render', async () => {
@@ -180,4 +186,50 @@ test('clicking another section while one folds opens it when the fold ends', asy
   room.click({ section: 'app' });
   body.end();
   assert.match(room.content.innerHTML, /data-section="app" aria-expanded="true"/);
+});
+
+// ---- control room sounds: the quietest ----
+
+test('opening the control room makes a soft sound, each time it is shown', async () => {
+  const room = await controlRoom();
+  assert.deepEqual(room.sounds.played, []);
+  room.hooks.shown(); room.hooks.shown();
+  assert.deepEqual(room.sounds.played, ['room-open', 'room-open']);
+});
+
+test('the control room follows her volume and mute, and loads custom sounds', async () => {
+  const room = await controlRoom({ muted: true, volume: 0.4 });
+  await tick();
+  assert.equal(room.sounds.configs.at(-1).muted, true);
+  assert.equal(room.sounds.configs.at(-1).volume, 0.4);
+  room.hooks.update({ ...room.remote.value, config: { ...room.remote.value.config, muted: false } });
+  assert.equal(room.sounds.configs.at(-1).muted, false);
+  assert.deepEqual(room.sounds.loaded, [[{ name: 'room-open', url: 'stella://usersounds/room-open.wav' }]]);
+});
+
+test('turning a setting on or off ticks, higher for on, lower for off', async () => {
+  const room = await controlRoom();
+  room.handlers.change({ target: { type: 'checkbox', checked: true, dataset: { key: 'wakeWordEnabled' } } });
+  room.handlers.change({ target: { type: 'checkbox', checked: false, dataset: { key: 'wakeWordEnabled' } } });
+  room.handlers.change({ target: { type: 'checkbox', checked: true, dataset: { actionSwitch: 'startup' } } });
+  room.handlers.change({ target: { type: 'checkbox', checked: false, dataset: { actionSwitch: 'gaming' } } });
+  assert.deepEqual(room.sounds.played, ['toggle-on', 'toggle-off', 'toggle-on', 'toggle-off']);
+});
+
+test('the mute button ticks too: down when muting, up (and heard) when unmuting', async () => {
+  const room = await controlRoom({ muted: false });
+  room.click({ toggle: 'muted' });
+  assert.deepEqual(room.sounds.played, ['toggle-off']);
+  const unmuted = await controlRoom({ muted: true });
+  unmuted.click({ toggle: 'muted' });
+  assert.deepEqual(unmuted.sounds.played, ['toggle-on']);
+  assert.equal(unmuted.sounds.configs.at(-1).muted, false, 'unmuted before the tick, so it is heard');
+});
+
+test('text fields, sliders and a redraw from elsewhere make no sound', async () => {
+  const room = await controlRoom();
+  room.handlers.change({ target: { type: 'range', value: '50', dataset: { key: 'volume' }, nextElementSibling: {} } });
+  room.handlers.change({ target: { type: 'text', value: 'x', dataset: { key: 'ttsPython' } } });
+  room.hooks.update({ ...room.remote.value, config: { ...room.remote.value.config, gamingMode: true } });
+  assert.deepEqual(room.sounds.played, []);
 });

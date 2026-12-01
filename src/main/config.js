@@ -5,6 +5,7 @@ const path = require('node:path');
 const { app } = require('electron');
 const { migratePcSettings, migrateControlRoom } = require('./settings-migration');
 const { voiceSetup } = require('./voice-setup');
+const { freshRun } = require('./fresh-run');
 
 const DEFAULTS = {
   gamingMode: false,
@@ -71,9 +72,9 @@ function load() {
   try {
     const saved = JSON.parse(fs.readFileSync(file(), 'utf8'));
     const migrated = voiceSetup(path.resolve(__dirname, '../..'), migrateControlRoom(migratePcSettings(saved)));
-    // Keep pause changes in this process, but always begin a fresh run active.
-    cache = { ...DEFAULTS, ...migrated, gamingMode: false };
-    if (migrated !== saved || saved.gamingMode === true) {
+    // Keep pause / put away changes in this process, but always begin a fresh run awake and active.
+    cache = freshRun({ ...DEFAULTS, ...migrated });
+    if (migrated !== saved || saved.gamingMode === true || saved.visible === false) {
       try { fs.writeFileSync(file(), JSON.stringify(cache, null, 2)); }
       catch { console.error('[stella] Could not persist updated PC defaults.'); }
     }
