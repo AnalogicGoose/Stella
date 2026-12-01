@@ -20,7 +20,7 @@ class FakePanel {
   setActivity(text) { this.activity = text; }
 }
 
-const card = (id, extra = {}) => ({ type: 'card', id, firedDue: 1000 + id, line: `Reminder, sweetheart: task ${id}`,
+const card = (id, extra = {}) => ({ type: 'card', id, firedDue: 1000 + id, line: `Heads up: task ${id}`,
   actions: [{ id: 'done', label: 'Done' }, { id: 'snooze10', label: 'Snooze 10 min' }, { id: 'snooze', label: 'Snooze…' }],
   snooze: [{ minutes: 15, label: '15 min' }, { minutes: 60, label: '1 h' }, { minutes: 'tomorrow', label: 'Tomorrow 9:00' }],
   failed: 'Sorry, I couldn’t do that. Try again?', ...extra });
@@ -43,7 +43,7 @@ test('cards wait while a chat, call or permission prompt has her attention', asy
   r.block(true);
   r.cards.receive(card(1, { speak: true, grant: 'g1' }));
   assert.equal(r.panel.current, null);
-  assert.deepEqual(r.spoken, [['Reminder, sweetheart: task 1', 'g1']], 'the voice line is not held');
+  assert.deepEqual(r.spoken, [['Heads up: task 1', 'g1']], 'the voice line is not held');
   assert.deepEqual(r.shown, []);
   r.runTimers();
   assert.equal(r.panel.current, null, 'still blocked: retried later');

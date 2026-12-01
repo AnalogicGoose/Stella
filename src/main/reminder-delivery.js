@@ -13,11 +13,11 @@ function deliveryPlan({ fullscreen, gaming, overlayAvailable, voiceOn, locked = 
 
 // {t} is the reminder text, {time} the local HH:MM it was due, {date} its local day (missedOn: not today).
 const LINES = {
-  en: { normal: 'Reminder, sweetheart: {t}', missed: 'You missed this one, love: {t}, at {time}', missedOn: 'You missed this one, love: {t}, on {date} at {time}' },
-  es: { normal: 'Recordatorio, cariño: {t}', missed: 'Se te pasó este, cielo: {t}, a las {time}', missedOn: 'Se te pasó este, cielo: {t}, el {date} a las {time}' },
-  fr: { normal: 'Rappel, mon cœur : {t}', missed: 'Tu as raté celui-ci, mon chou : {t}, à {time}', missedOn: 'Tu as raté celui-ci, mon chou : {t}, le {date} à {time}' },
-  pt: { normal: 'Lembrete, querido: {t}', missed: 'Você perdeu este, querido: {t}, às {time}', missedOn: 'Você perdeu este, querido: {t}, em {date} às {time}' },
-  ru: { normal: 'Напоминание, милый: {t}', missed: 'Ты пропустил это, милый: {t}, в {time}', missedOn: 'Ты пропустил это, милый: {t}, {date} в {time}' },
+  en: { normal: 'Heads up: {t}', missed: 'This one slipped past: {t}, at {time}', missedOn: 'This one slipped past: {t}, on {date} at {time}' },
+  es: { normal: 'Aviso: {t}', missed: 'Este se te pasó: {t}, a las {time}', missedOn: 'Este se te pasó: {t}, el {date} a las {time}' },
+  fr: { normal: 'Petit rappel : {t}', missed: 'Celui-ci t’a échappé : {t}, à {time}', missedOn: 'Celui-ci t’a échappé : {t}, le {date} à {time}' },
+  pt: { normal: 'Lembrete: {t}', missed: 'Esse passou batido: {t}, às {time}', missedOn: 'Esse passou batido: {t}, em {date} às {time}' },
+  ru: { normal: 'Напоминаю: {t}', missed: 'Это прошло мимо: {t}, в {time}', missedOn: 'Это прошло мимо: {t}, {date} в {time}' },
 };
 // Plain Control room copy (the only place `name` is used).
 const PLAIN = {

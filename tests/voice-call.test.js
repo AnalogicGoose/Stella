@@ -22,7 +22,7 @@ async function controller(now) {
     speechStart: async () => ({ok:true}), speechConversation: async () => ({ok:true}),
     speechCancel: ({id}) => events.push({cancel:id}), speechReset: ({id}) => events.push({reset:id}),
     speechAudio() {}, wakeEndSession() {events.push('end-session');}, chatStop: id=>events.push({stopTurn:id}),
-    personalRoute: async () => ({handled:false}), chatSend: async () => ({ok:true,text:'I am here, sweetheart.'}) };
+    personalRoute: async () => ({handled:false}), chatSend: async () => ({ok:true,text:'I am here, boss.'}) };
   const call = new VoiceCall({host,speaker,indicator,history,now,captureFactory:()=>capture,
     onThinking: on => events.push({ thinking: on }),
     detectorFactory: async config => { callbacks.detector=config;return detector; }});
@@ -36,8 +36,8 @@ test('wake voice uses the same mic, submits only complete addressed speech and n
     assert.equal(f.call.active,true);assert.equal(f.indicator.hidden,false);
     assert.equal(f.events.some(e=>e==='cancel-mic'),false);
     f.callbacks.speech({id:'voice-call-01',type:'final',text:'help me?',complete:true});await tick();await tick();
-    assert.deepEqual(f.history.history.map(m=>m.content),['Can you help me?','I am here, sweetheart.']);
-    assert(f.events.some(e=>e.spoken==='I am here, sweetheart.'&&e.done));
+    assert.deepEqual(f.history.history.map(m=>m.content),['Can you help me?','I am here, boss.']);
+    assert(f.events.some(e=>e.spoken==='I am here, boss.'&&e.done));
   } finally { f.call.end(); }
 });
 
@@ -168,7 +168,7 @@ test('unavailable check-in microphone falls back to one-way audio', async () => 
 test('speaker bleed resumes the same greeting while real speech can interrupt it', async () => {
   let now = 1000;
   const f = await controller(() => now);
-  const line = 'Hi, sweetheart. How are you?';
+  const line = 'Hi, boss. How are you?';
   let holds = 0, releases = 0;
   f.capture.stream = null;
   f.capture.start = async () => { f.capture.stream = {}; };

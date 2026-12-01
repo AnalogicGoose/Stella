@@ -78,7 +78,7 @@ def main():
         prompt = model.model.create_voice_clone_prompt(
             ref_audio=str(reference), ref_text=cfg['referenceText'], x_vector_only_mode=False)
         for _ in model.generate_voice_clone_streaming(
-            text="I'm here, sweetheart.", language='English', voice_clone_prompt=prompt,
+            text="I'm here, boss.", language='English', voice_clone_prompt=prompt,
             max_new_tokens=100, chunk_size=8):
             pass
     torch.cuda.empty_cache()
