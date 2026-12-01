@@ -1062,7 +1062,7 @@ async function settingsAction(name, value) {
       if (!config.load().ttsEnabled || config.load().muted) return 'Enable spoken replies and unmute Stella to preview her voice.';
       if (!overlay || overlay.isDestroyed() || !overlay.isVisible()) return 'Bring Stella back to preview her voice.';
       overlay.webContents.send('tts:state', { type: 'preview', mood: deliveryStyle(value),
-        text: "There you are, sweetheart. Come here for a second. I have something to show you." });
+        text: "Hey, boss. Got a second? There's something I want to show you." });
       return 'Preparing her voice. The first preview needs a little time to warm up.';
     }
     case 'sounds-folder': fs.mkdirSync(userSoundsDir(), { recursive: true }); {

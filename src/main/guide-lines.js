@@ -1,10 +1,10 @@
 'use strict';
 
-// Short local lines in her warm voice for guide moments that need no AI call: walkthrough endings,
+// Short local lines in her voice for guide moments that need no AI call: walkthrough endings,
 // the exclusive-fullscreen notice, replies to local walkthrough commands and the guide card's buttons.
 const LINES = {
   en: {
-    done: 'All done, sweetheart. You did that beautifully.',
+    done: 'All done. Nicely handled, boss.',
     lost: 'I lost the thread there, sorry. Want to start over together?',
     'paused-too-long': 'I paused the walkthrough for now. Ask me again whenever you’re ready.',
     'exclusive-fullscreen': 'That game is in exclusive fullscreen, so I can’t draw over it. Switch it to borderless window mode and I can show you; for now I’ll talk you through it.',
@@ -13,7 +13,7 @@ const LINES = {
     ok: 'Okay.',
   },
   es: {
-    done: 'Listo, cariño. Lo hiciste de maravilla.',
+    done: 'Listo. Bien hecho, jefe.',
     lost: 'Perdí el hilo, lo siento. ¿Empezamos de nuevo juntos?',
     'paused-too-long': 'Dejé la guía en pausa por ahora. Pídemela otra vez cuando quieras.',
     'exclusive-fullscreen': 'Ese juego está en pantalla completa exclusiva, así que no puedo dibujar encima. Ponlo en modo ventana sin bordes y te lo enseño; por ahora te guío con la voz.',
@@ -22,7 +22,7 @@ const LINES = {
     ok: 'Vale.',
   },
   fr: {
-    done: 'Et voilà, mon cœur. Tu t’en es très bien sorti.',
+    done: 'Et voilà. Bien joué, patron.',
     lost: 'J’ai perdu le fil, désolée. On recommence ensemble ?',
     'paused-too-long': 'J’ai mis le guide en pause. Redemande-moi quand tu veux.',
     'exclusive-fullscreen': 'Ce jeu est en plein écran exclusif, je ne peux pas dessiner dessus. Passe-le en mode fenêtré sans bordure et je te montrerai ; en attendant, je te guide à la voix.',
@@ -31,7 +31,7 @@ const LINES = {
     ok: 'D’accord.',
   },
   pt: {
-    done: 'Pronto, querido. Você foi ótimo.',
+    done: 'Pronto. Mandou bem, chefe.',
     lost: 'Perdi o fio da meada, desculpa. Vamos começar de novo juntos?',
     'paused-too-long': 'Deixei o guia em pausa por enquanto. É só pedir de novo quando quiser.',
     'exclusive-fullscreen': 'Esse jogo está em tela cheia exclusiva, então não consigo desenhar por cima. Coloca no modo janela sem bordas que eu te mostro; por enquanto te guio pela voz.',
@@ -40,7 +40,7 @@ const LINES = {
     ok: 'Tudo bem.',
   },
   ru: {
-    done: 'Готово, милый. Ты отлично справился.',
+    done: 'Готово. Отлично сработано, босс.',
     lost: 'Я потеряла нить, прости. Начнём заново вместе?',
     'paused-too-long': 'Я пока поставила подсказки на паузу. Попроси ещё раз, когда будешь готов.',
     'exclusive-fullscreen': 'Эта игра в эксклюзивном полноэкранном режиме, рисовать поверх я не могу. Переключи её в окно без рамки, и я всё покажу, а пока подскажу голосом.',

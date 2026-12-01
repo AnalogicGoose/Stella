@@ -245,7 +245,7 @@ if(compactVoiceSmoke) {
   const {CodexBrain}=require('../src/main/codex-brain');
   CodexBrain.prototype.chat=async function(text,delta,progress,options={}){
     if(options.outputSchema)return JSON.stringify({intent:'chat',message:'',goals:[],steps:[]});
-    compactVoice.requests.push({text,voice:options.voice});delta('I am here, sweetheart.');return 'I am here, sweetheart.';
+    compactVoice.requests.push({text,voice:options.voice});delta('I am here, boss.');return 'I am here, boss.';
   };
   const {SpeechOutput}=require('../src/main/tts');
   SpeechOutput.prototype.warm=()=>{};

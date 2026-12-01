@@ -94,11 +94,11 @@ test('streamed text queues complete phrases once and Escape suppresses the rest 
     const player = new SpeechPlayer({ host: { ttsCancel() {} }, voice: {} });
     player.configure({ ttsEnabled: true, ttsEngine: 'qwen' });
     player.play = async text => { spoken.push(text); };
-    const first = 'Easy, sweetheart. We can take this one step at a time. ';
-    player.beginResponse(); player.updateResponse('Easy, sweetheart');
+    const first = 'Okay, boss. We can take this one step at a time. ';
+    player.beginResponse(); player.updateResponse('Okay, boss');
     assert.deepEqual(spoken, []);
-    player.updateResponse('Easy, sweetheart.');
-    assert.deepEqual(spoken, ['Easy, sweetheart.'], 'The first sentence starts at its period, without a following token.');
+    player.updateResponse('Okay, boss.');
+    assert.deepEqual(spoken, ['Okay, boss.'], 'The first sentence starts at its period, without a following token.');
     player.updateResponse(first + 'Let');
     await new Promise(resolve => setImmediate(resolve));
     player.updateResponse(first + "Let's save your work.", true);

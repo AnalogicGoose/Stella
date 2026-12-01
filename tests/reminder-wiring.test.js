@@ -63,7 +63,7 @@ test('a reminder firing during fullscreen speaks with a grant and shows its card
   const r = rig({ fullscreen: true });
   const row = fireOnce(r);
   assert.deepEqual(r.sent.map(p => p.type), ['speak']);
-  assert.equal(r.sent[0].line, 'Reminder, sweetheart: stretch');
+  assert.equal(r.sent[0].line, 'Heads up: stretch');
   assert.equal(r.sent[0].grant, 'grant-1');
   assert.deepEqual(r.grants, [r.sent[0].line]);
   assert.ok(!/stella/i.test(r.sent[0].line));
@@ -249,7 +249,7 @@ test('a pending occurrence survives a restart and is re-delivered once, as misse
     r.controller.setReady(true);
     const cards = r.sent.filter(p => p.type === 'card');
     assert.deepEqual(cards.map(c => [c.id, c.firedDue]), [[daily.id, at(23, 9)], [once.id, at(23, 9, 1)]]);
-    assert.match(cards[0].line, /^You missed this one, love: water, at 09:00$/);
+    assert.match(cards[0].line, /^This one slipped past: water, at 09:00$/);
     r.controller.redeliver();
     assert.equal(r.sent.filter(p => p.type === 'card').length, 2, 're-delivered once');
     assert.equal(r.controller.ipcAction(OVERLAY, daily.id, 'done', at(23, 9)).ok, true);
@@ -271,7 +271,7 @@ test('a dismissed card is acknowledged; a missed occurrence from another day say
   const late = r.store.add({ text: 'pills', schedule: { kind: 'once', date: '2026-11-23', at: '10:00' } });
   r.tick(26 * 3600000);
   r.controller.fire(late, { missed: true, firedDue: at(23, 10) });
-  assert.match(r.sent.at(-1).line, /^You missed this one, love: pills, on Nov 23 at 10:00$/);
+  assert.match(r.sent.at(-1).line, /^This one slipped past: pills, on Nov 23 at 10:00$/);
 });
 
 test('only the latest occurrence of a reminder is held while away (no burst)', () => {

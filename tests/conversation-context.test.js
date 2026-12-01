@@ -30,7 +30,7 @@ test('normal dialogue retains a detail across more than six turns without inject
   const messages = sent.at(-1).messages;
   assert.ok(messages.some(m => /430 quetzales/.test(m.content)));
   assert.doesNotMatch(messages[0].content, /satellite|one to three sentences|no lists/i);
-  assert.match(messages[0].content, /mischievous|warmth/);
+  assert.match(messages[0].content, /real heart/);
   assert.match(messages[0].content, /Newer corrections supersede/);
   assert.equal(messages[1].role, 'user');
   assert.equal(messages.at(-1).content, 'What was the project budget?');

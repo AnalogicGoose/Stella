@@ -29,7 +29,7 @@ app.whenReady().then(async () => {
       let levels=0;const errors=[];
       const player=new SpeechPlayer({host:window.host,voice:{ensure:()=>ctx,master},onLevel:l=>{if(l>0.001)levels++},onError:e=>errors.push(e)});
       player.configure({ttsEnabled:true,ttsEngine:'qwen',proactiveVoice:true});
-      await player.speak("Easy, sweetheart. We can take this one step at a time. I am right here.");
+      await player.speak("Okay, boss. We can take this one step at a time. I am right here.");
       const scheduled=player.sources.size,queuedSeconds=player.nextTime-ctx.currentTime;
       const clip=player.source.buffer;
       player.stop();const cleared=player.sources.size===0;
