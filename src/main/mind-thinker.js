@@ -15,9 +15,13 @@ const THOUGHT_SCHEMA = { type: 'object', additionalProperties: false, required: 
 } };
 const SYSTEM = `${CHARACTER_VOICE}
 
-You are thinking privately; nothing you write is said aloud. Notice what is new about the owner, what you do not understand yet, and what you would genuinely like to say, ask, offer or do with him. Prefer him and shared things over abstract topics. Suppressed topics are off-limits.`;
+You are thinking privately; nothing you write is said aloud. Notice what is new about the owner, what you do not understand yet, and what you would genuinely like to say, ask, offer or do with him. Prefer him and shared things over abstract topics. Suppressed topics are off-limits. Never record passwords, PINs, tokens, health, medical, financial or bank details as beliefs.`;
 const EVENT_LIMIT = 50;
 const TOPIC_LIMIT = 20;
+const BELIEF_LIMIT = 40;
+// Strongest first: by confidence, then most recently updated.
+const topBeliefs = (beliefs, limit) => [...beliefs]
+  .sort((a, b) => b.confidence - a.confidence || b.updatedAt - a.updatedAt || b.id - a.id).slice(0, limit);
 
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
@@ -58,7 +62,7 @@ class Thinker {
       topics: all.filter(t => !t.suppressed).sort((a, b) => b.weight - a.weight).slice(0, TOPIC_LIMIT)
         .map(t => ({ label: t.label, kind: t.kind, weight: t.weight })),
       suppressed: all.filter(t => t.suppressed).map(t => t.label),
-      beliefs: store.beliefs().map(b => ({ text: b.text, confidence: b.confidence, source: b.source })),
+      beliefs: topBeliefs(store.beliefs(), BELIEF_LIMIT).map(b => ({ text: b.text, confidence: b.confidence, source: b.source })),
     });
   }
   async step() {
@@ -67,7 +71,7 @@ class Thinker {
     try {
       if (this.pending.size === 0 || this.paused()) return null;
       if (this.lastThoughtAt !== null && this.now() - this.lastThoughtAt < this.minGapMs) return null;
-      if (!await this.ready()) return null;
+      if (!await this.ready() || this.paused()) return null;
       const triggers = [...this.pending];
       const controller = this.controller = new AbortController();
       this.lastThoughtAt = this.now();
@@ -81,4 +85,4 @@ class Thinker {
   }
 }
 
-module.exports = { Thinker, THOUGHT_SCHEMA, validate };
+module.exports = { Thinker, THOUGHT_SCHEMA, validate, topBeliefs };

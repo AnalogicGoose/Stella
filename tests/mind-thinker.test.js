@@ -120,3 +120,30 @@ test('clear drops pending triggers so nothing is thought about them', async () =
   assert.equal(await th.step(), null);
   assert.equal(calls, 0);
 });
+
+test('only the 40 strongest beliefs are sent, by confidence then recency', async () => {
+  let now = 1000;
+  const store = new MindStore({ file: ':memory:', now: () => now });
+  for (let i = 0; i < 50; i++) { now += 1; store.belief({ text: `belief ${i}`, data: null, confidence: i < 10 ? 0.9 : 0.5, source: 'told' }); }
+  let sent;
+  const th = make({ store, chat: async req => { sent = JSON.parse(req.messages.at(-1).content); return EMPTY; } });
+  th.trigger('return'); await th.step();
+  assert.equal(sent.beliefs.length, 40);
+  assert.deepEqual(sent.beliefs.slice(0, 2).map(b => b.text), ['belief 9', 'belief 8']);
+  assert.equal(sent.beliefs[10].text, 'belief 49');
+});
+test('the system prompt forbids sensitive beliefs', () => {
+  let req;
+  const th = make({ chat: async r => { req = r; return EMPTY; } });
+  th.trigger('return');
+  return th.step().then(() => assert.match(req.messages[0].content,
+    /Never record passwords, PINs, tokens, health, medical, financial or bank details as beliefs\./));
+});
+test('pausing while the model is being readied means no model call', async () => {
+  let calls = 0, paused = false;
+  const th = make({ paused: () => paused, ready: async () => { paused = true; return true; },
+    chat: async () => { calls++; return EMPTY; } });
+  th.trigger('return');
+  assert.equal(await th.step(), null);
+  assert.equal(calls, 0);
+});
