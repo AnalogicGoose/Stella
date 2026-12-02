@@ -33,3 +33,13 @@ test('speech output reports busy while a line is being synthesized', () => {
   tts.qwen.current = { id: 'x' };
   assert.equal(tts.busy, true);
 });
+
+test('mind calls keep the model warm briefly and session events report returns', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.match(src, /const mindChat = [^;]*keepAlive: '2m'/s);
+  assert.match(src, /const mindThink = [^;]*keepAlive: '2m', numPredict: 1200/s);
+  assert.match(src, /new Thinker\(\{ store: mindStore, chat: mindThink,/);
+  assert.match(src, /local: mindChat/);
+  assert.match(src, /autonomy\.observeSession\(event\); autonomy\.touch\(\); autonomy\.observe\('presence', \{ state: event \}\);/);
+  assert.ok(!src.includes('autonomy.observeIdle(null)'));
+});

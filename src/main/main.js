@@ -471,8 +471,12 @@ function checkInBlock() {
 }
 // Stella's mind: private thinking runs on the local model only; spoken lines try Codex first, then the local model.
 const MIND_MODEL = 'qwen3.5:9b';
+// Mind calls keep the model loaded for two minutes, so a thought and the line after it share one load.
 const mindChat = (request, signal) =>
-  ollama.chat({ model: MIND_MODEL, messages: request.messages, schema: request.schema }, () => {}, signal);
+  ollama.chat({ model: MIND_MODEL, messages: request.messages, schema: request.schema, keepAlive: '2m' }, () => {}, signal);
+// A thought (up to three candidates and three beliefs) needs more room than the default schema budget.
+const mindThink = (request, signal) => ollama.chat({ model: MIND_MODEL, messages: request.messages,
+  schema: request.schema, keepAlive: '2m', numPredict: 1200 }, () => {}, signal);
 // Ollama is started lazily the first time the model is missing, at most once per 10 minutes; never at launch.
 let ollamaStartAt = 0;
 const mindReady = async () => {
@@ -482,7 +486,7 @@ const mindReady = async () => {
 };
 mindStore = new MindStore({ file: path.join(app.getPath('userData'), 'mind.sqlite') });
 autonomy = new Mind({ store: mindStore, urge: new Urge(), settings: rendererConfig, journal: curiosity, interests,
-  thinker: new Thinker({ store: mindStore, chat: mindChat, ready: mindReady,
+  thinker: new Thinker({ store: mindStore, chat: mindThink, ready: mindReady,
     // Wake-word listening is passive; any other speech session, a spoken line or a check-in reply window pauses thinking.
     paused: () => Boolean(speech.current && speech.current.mode !== 'wake') || tts.busy || checkInDeadline > Date.now()
       || fullscreenState.active || config.load().gamingMode === true }),
@@ -1519,7 +1523,7 @@ function main() {
     const mindPruneTimer = setInterval(pruneMind, 24 * 3600000); mindPruneTimer.unref();
     for (const event of ['suspend', 'resume', 'lock-screen', 'unlock-screen']) powerMonitor.on(event, () => {
       sessionAvailable = event === 'resume' || event === 'unlock-screen';
-      autonomy.observeIdle(null); autonomy.touch(); autonomy.observe('presence', { state: event });
+      autonomy.observeSession(event); autonomy.touch(); autonomy.observe('presence', { state: event });
       if (!sessionAvailable) {
         walkthroughs.stop(); guide.clear('locked');
         brain.dropWarmClient();
