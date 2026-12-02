@@ -28,19 +28,32 @@ const RULES = 'Delivery: Keep it light; no demands for attention, pet names or a
   'Return speak=false if you cannot say something fresh and appropriate. Use the requested language. ' +
   'Say this because you want to, in your own words; it may be a question, an offer, something you noticed, or something you want to do with him.';
 
-async function composeLine({ candidate, recentlySaid = [], language, codex, local }) {
+// Resolves with { text, by } for a line, { declined: true, by } when the model chose silence or repeated
+// itself, and null when no model could answer or the compose was aborted. An abort never falls through to local.
+async function composeLine({ candidate, recentlySaid = [], language, codex, local, signal }) {
   const said = recentlySaid.slice(-6);
   const request = { schema: SCHEMA, messages: [
     { role: 'system', content: `${CHARACTER_VOICE}\n${RULES}` },
     { role: 'user', content: JSON.stringify({ language, candidate, recentlySaid: said }) },
   ] };
   for (const [by, infer] of [['codex', codex], ['local', local]]) {
+    if (signal?.aborted) return null;
+    const deadline = AbortSignal.timeout(TIMEOUT_MS);
+    const combined = signal ? AbortSignal.any([signal, deadline]) : deadline;
     try {
-      const result = validate(JSON.parse(await infer(request, AbortSignal.timeout(TIMEOUT_MS))));
-      if (!result.speak) return null;
-      if (recentlySaid.some(text => similar(text, result.message) > 0.6)) return null;
+      // Race the abort so a model call that ignores its signal still cannot hold the compose open.
+      const raw = await new Promise((resolve, reject) => {
+        if (signal) signal.addEventListener('abort', () => reject(Error('Compose aborted')), { once: true });
+        Promise.resolve().then(() => infer(request, combined)).then(resolve, reject);
+      });
+      const result = validate(JSON.parse(raw));
+      if (!result.speak) return { declined: true, by };
+      if (recentlySaid.some(text => similar(text, result.message) > 0.6)) return { declined: true, by };
       return { text: result.message, by };
-    } catch { /* fall through to the next model */ }
+    } catch {
+      if (signal?.aborted) return null;
+      /* fall through to the next model */
+    }
   }
   return null;
 }

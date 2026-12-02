@@ -2,8 +2,10 @@
 const { createHash } = require('node:crypto');
 const { permissions } = require('./pc-context');
 const { embed, relatedness } = require('./mind-embed');
-const { classifyReaction } = require('./mind-reactions');
+const { classifyReaction, standaloneReaction } = require('./mind-reactions');
+const { memoryIntent } = require('./memory-agent');
 const { composeLine } = require('./mind-voice');
+const { topBeliefs } = require('./mind-thinker');
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -13,10 +15,14 @@ const REPLY_WINDOW = 10 * MINUTE;
 const EXPLAIN_WINDOW = 15 * MINUTE;
 const RETURN_AWAY = 5 * MINUTE;
 const NEAR_DUPLICATE = 0.9;
+// A topic whose line was declined (silence or a near-repeat) is not composed again for this long.
+const COMPOSE_BACKOFF = 30 * MINUTE;
+const KNOWN_LIMIT = 20;
 const ENGAGED = 0.3;
 const COOLED = -0.15;
 // Values for topics fed from existing sources rather than from a thought.
-const SOURCE_VALUE = { interest: 0.4, inquiry: 0.6, project: 0.5 };
+// A project at 0.55 can surface once on its own (pull 1.1); novelty then keeps it from repeating.
+const SOURCE_VALUE = { interest: 0.4, inquiry: 0.6, project: 0.55 };
 // Thinker candidate kinds mapped onto stored topic kinds.
 const TOPIC_KIND = { question: 'question', share: 'share', want: 'want', offer: 'want', react: 'share' };
 const EXPLAIN = /^why did you (?:bring (?:that|this|it) up|say (?:that|this)|speak up)[.!?\s]*$/i;
@@ -31,6 +37,12 @@ const REASON = {
 const hash = text => createHash('sha256').update(text).digest('hex');
 const normalized = text => String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const words = text => String(text).trim().split(/\s+/).filter(Boolean).length;
+const plain = text => String(text).toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+// Beliefs about secrets, health or money are never stored (checked on accent-free lowercase text).
+const SENSITIVE = /\b(?:passwords?|passcodes?|pins?|tokens?|address(?:es)?|medical|medicine|medication|health|diagnos\w*|bank\w*|salary|debts?|credit cards?|contrasenas?|clave|salud|medic\w*|banco|bancari\w*|deudas?|sueldo|direccion)\b/;
+// Natural-language memory commands belong to personal memory, never to the mind's thinker.
+const SIMPLE_MEMORY = /^(?:(?:forget|olvida)(?: memory| recuerdo)?\s+#?\d+|edit memory\s+#?\d+\s*:|edita recuerdo\s+#?\d+\s*:|recall\s|recuerda sobre\s|remember\b|recuerda\b|olvida\b|forget\b)/i;
+const isMemoryCommand = text => SIMPLE_MEMORY.test(plain(text).trim()) || memoryIntent(text) === true;
 
 // Stella's mind: events in, topics and beliefs learned, and she speaks when the urge is strong enough.
 class Mind {
@@ -44,6 +56,8 @@ class Mind {
     this.resets = 0;
     this.said = []; this.deferredUntil = 0; this.lastRaised = null; this.lastExplanation = null;
     this.lastCategory = null; this.away = false; this.awaySince = null;
+    // Topic id -> time before which a declined topic is not added to the urge again (in memory only).
+    this.composeBackoff = new Map(); this.composer = null;
     // Source key -> signature of the state already fed into the urge.
     this.fed = new Map();
     this.state = { lastInquiry: null };
@@ -58,7 +72,7 @@ class Mind {
     return { enabled: this.enabled(), busy: this.busy, urge: this.urge.current().length,
       lastThoughtAt: this.thinker.lastThoughtAt };
   }
-  cancel() { this.epoch++; this.thinker.cancel(); }
+  cancel() { this.epoch++; this.thinker.cancel(); this.composer?.abort(); }
   touch() { this.epoch++; this.state.lastInquiry = null; }
   defer(minutes = 60) {
     this.deferredUntil = Math.max(this.deferredUntil, this.now() + Math.max(0, Math.min(60, minutes)) * MINUTE);
@@ -85,20 +99,30 @@ class Mind {
     return true;
   }
 
+  // null means no data (locked, suspended, or presence not allowed): away state is left as it is.
   observeIdle(seconds) {
-    const wasAway = this.away;
-    this.away = Number.isFinite(seconds) && seconds >= 300;
     if (!Number.isFinite(seconds)) return;
+    const wasAway = this.away;
+    this.away = seconds >= 300;
     if (this.away && !wasAway) {
       this.awaySince = this.now() - seconds * 1000;
       this.observe('presence', { state: 'away', awayMs: seconds * 1000 });
-    } else if (wasAway && seconds < 30) {
-      this.observe('presence', { state: 'return', awayMs: this.now() - this.awaySince });
-    }
+    } else if (wasAway && !this.away) this.returned();
+  }
+
+  // Windows session events: unlocking or resuming after being away is a return.
+  observeSession(event) {
+    if ((event === 'unlock-screen' || event === 'resume') && this.awaySince != null) this.returned();
+  }
+
+  returned() {
+    const awayMs = this.now() - this.awaySince;
+    this.away = false; this.awaySince = null;
+    this.observe('presence', { state: 'return', awayMs });
   }
 
   hear(text) {
-    if (!this.enabled() || typeof text !== 'string' || !text.trim()) return;
+    if (!this.enabled() || typeof text !== 'string' || !text.trim() || isMemoryCommand(text)) return;
     // Only the word count is stored; the text itself goes to the local thinker.
     try { this.store.record('talk', { from: 'owner', words: words(text) }); } catch { return; }
     this.thinker.trigger('heard', { heard: text });
@@ -121,6 +145,7 @@ class Mind {
     if (blocked) return null;
     const topic = this.store.topic({ key, kind, label, embedding });
     if (topic.suppressed) return null;
+    if ((this.composeBackoff.get(topic.id) ?? 0) > this.now()) return topic;
     this.urge.add({ topicId: topic.id, kind: urgeKind, content, value, weight: topic.weight,
       novelty: this.novelty(topic), source, data });
     return topic;
@@ -170,6 +195,9 @@ class Mind {
     }
     for (const b of thought.beliefs) {
       if (resets !== this.resets) return;
+      if (SENSITIVE.test(plain(b.text))) continue;
+      // A belief that only rewords a live one is skipped; the exact same text updates it.
+      if (this.store.beliefs().some(x => x.text !== b.text && relatedness({ label: x.text }, { label: b.text }) >= NEAR_DUPLICATE)) continue;
       this.store.belief({ text: b.text, data: null, confidence: b.confidence, source: b.source });
       // belief() returns a forgotten belief's tombstone unchanged; only a live belief earns a told event.
       if (b.source === 'told' && this.store.beliefs().some(x => x.text === b.text)) this.store.record('told', { text: b.text });
@@ -178,10 +206,10 @@ class Mind {
 
   topicById(id) { return this.store.topics({ includeSuppressed: true }).find(t => t.id === id) || null; }
 
-  // A raised topic nobody answered within the reply window counts as ignored.
-  settleIgnored() {
+  // A raised topic nobody answered within the reply window (or before her next line) counts as ignored.
+  settleIgnored(force = false) {
     const last = this.lastRaised;
-    if (!last || this.now() - last.at < REPLY_WINDOW) return;
+    if (!last || (!force && this.now() - last.at < REPLY_WINDOW)) return;
     this.lastRaised = null;
     this.store.adjust(last.topicId, COOLED);
     this.store.record('talk', { from: 'owner', topicId: last.topicId, reaction: 'ignored', latencyMs: null });
@@ -206,10 +234,16 @@ class Mind {
       const cfg = this.settings();
       const voice = cfg.proactiveVoice === true && cfg.ttsEnabled === true && !cfg.muted;
       if (voice) this.warmVoice();
+      const composer = this.composer = new AbortController();
       const line = await composeLine({ candidate: { kind: pick.kind, topic: topic.label, content: pick.content },
-        recentlySaid: this.said, language: cfg.lang || 'en', codex: this.codex, local: this.local });
-      // Silence keeps the candidate; it may still speak later or decay away.
-      if (!line || epoch !== this.epoch || !this.enabled() || !this.canRun()) return false;
+        recentlySaid: this.said, language: cfg.lang || 'en', codex: this.codex, local: this.local, signal: composer.signal });
+      if (this.composer === composer) this.composer = null;
+      if (epoch !== this.epoch) return false;
+      // A declined line leaves the urge and is not composed again for a while; a failed compose keeps it.
+      if (line?.declined) {
+        this.urge.drop(pick.topicId); this.composeBackoff.set(pick.topicId, this.now() + COMPOSE_BACKOFF); return false;
+      }
+      if (!line || !this.enabled() || !this.canRun()) return false;
       const inquiry = pick.source === 'inquiry' ? pick.data : null;
       if (inquiry && this.journal.reserveQuestion && !this.journal.reserveQuestion(inquiry.inquiryId, inquiry.revision)) {
         this.urge.drop(pick.topicId); return false;
@@ -218,6 +252,7 @@ class Mind {
       const replyTo = hash(`${topic.key}:${at}`);
       const voiceUntil = voice ? at + VOICE_WINDOW : 0;
       if (await this.notify(line.text, { voiceUntil, replyTo }) === false) return false;
+      this.settleIgnored(true);
       this.urge.spoke(topic.id);
       this.store.raised(topic.id);
       this.store.record('talk', { from: 'stella', topicId: topic.id, by: line.by });
@@ -229,46 +264,57 @@ class Mind {
       return true;
     } catch {
       return false;
-    } finally { this.busy = false; finish(); }
+    } finally { this.busy = false; this.composer = null; finish(); }
   }
 
+  // With her line's replyTo the reply is fully classified. Without it, inside the reply window, only a short
+  // standalone dismissal or "later" phrase counts; anything else is ordinary conversation and is not a reaction.
   async respond(text, replyTo) {
     const last = this.lastRaised;
-    if (!last || !this.enabled() || typeof text !== 'string') return null;
+    if (!last || !this.enabled() || typeof text !== 'string' || /^\s*\//.test(text)) return null;
     const latencyMs = this.now() - last.at;
     const matches = typeof replyTo === 'string' && replyTo === last.replyTo;
     if (!matches && latencyMs >= REPLY_WINDOW) { this.settleIgnored(); return null; }
+    if (!matches && !standaloneReaction(text)) return null;
     this.lastRaised = null;
     const topic = this.topicById(last.topicId);
     if (!topic) return null;
-    const reaction = await classifyReaction({ text, latencyMs, embedFn: this.embedFn });
+    const reaction = matches ? await classifyReaction({ text, latencyMs, embedFn: this.embedFn }) : standaloneReaction(text);
+    if (!reaction) return null;
     this.observe('talk', { from: 'owner', topicId: topic.id, topic: topic.label, reaction, latencyMs, words: words(text) });
     const es = this.settings().lang === 'es';
     if (reaction === 'engaged') this.store.adjust(topic.id, ENGAGED);
     else if (reaction === 'short') this.store.adjust(topic.id, COOLED);
     else if (reaction === 'later') {
       this.urge.drop(topic.id); this.defer(BUSY_PAUSE);
-      return { handled: true, pursuitFeedback: true, text: es ? 'Claro. Lo dejamos para más tarde.' : 'Of course. Later, then.' };
+      return { handled: true, pursuitFeedback: true, endVoice: true,
+        text: es ? 'Claro. Lo dejamos para más tarde.' : 'Of course. Later, then.' };
     } else if (reaction === 'dismissed') {
       this.dismiss(topic);
-      return { handled: true, pursuitFeedback: true, text: es ? 'Entendido. No vuelvo a sacar ese tema.' : 'Got it. I won’t bring that up again.' };
+      return { handled: true, pursuitFeedback: true, endVoice: true,
+        text: es ? 'Entendido. No vuelvo a sacar ese tema.' : 'Got it. I won’t bring that up again.' };
     }
     return null;
   }
 
+  // Suppress the topic and its near-duplicates; each suppressed topic also dismisses the interest or question it came from.
   dismiss(topic) {
     this.store.suppress(topic.id, null);
     this.urge.drop(topic.id);
+    const caught = [topic];
     for (const other of this.store.topics()) {
       if (relatedness(topic, other) < NEAR_DUPLICATE) continue;
       this.store.suppress(other.id, topic.id);
       this.urge.drop(other.id);
+      caught.push(other);
     }
-    const [source, id] = topic.key.split(':');
-    try {
-      if (source === 'interest' && topic.kind === 'interest') this.interests?.route(`/interests dismiss ${id}`, () => {});
-      if (source === 'inquiry') this.journal?.update(Number(id), 'dismissed');
-    } catch { /* the mind suppression already holds */ }
+    for (const t of caught) {
+      const [source, id] = t.key.split(':');
+      try {
+        if (source === 'interest' && t.kind === 'interest') this.interests?.route(`/interests dismiss ${id}`, () => {});
+        if (source === 'inquiry') this.journal?.update(Number(id), 'dismissed');
+      } catch { /* the mind suppression already holds */ }
+    }
   }
 
   explain(text, replyTo) {
@@ -285,9 +331,12 @@ class Mind {
       : es ? 'Nada en particular por ahora.' : 'Nothing in particular right now.';
   }
   known(es) {
-    const beliefs = this.store.beliefs();
-    return beliefs.length ? beliefs.map(b => `- ${b.text}`).join('\n')
-      : es ? 'Todavía no sé mucho de ti.' : 'I don’t know much about you yet.';
+    const all = this.store.beliefs();
+    if (!all.length) return es ? 'Todavía no sé mucho de ti.' : 'I don’t know much about you yet.';
+    const total = all.length;
+    const lines = topBeliefs(all, KNOWN_LIMIT).map(b => `#${b.id} ${b.text}`);
+    if (total > KNOWN_LIMIT) lines.push(es ? `…y ${total - KNOWN_LIMIT} más.` : `…and ${total - KNOWN_LIMIT} more.`);
+    return lines.join('\n');
   }
 
   route(text) {
@@ -313,18 +362,23 @@ class Mind {
         .filter(t => t.suppressed && (t.id === id || t.origin === id)).map(t => t.key);
       if (!this.store.restore(id)) return { handled: true, text: `Topic #${id} is not suppressed.` };
       for (const key of keys) this.fed.delete(key);
-      return { handled: true, text: `Topic #${id} restored.` };
+      return { handled: true, text: `Topic #${id} restored in Stella's mind. An interest or question dismissed with it stays dismissed.` };
+    }
+    const forget = /^forget\s+#?(\d+)$/i.exec(arg);
+    if (forget) {
+      const id = Number(forget[1]);
+      return { handled: true, text: this.store.forgetBelief(id) ? `Forgot belief #${id}.` : `Belief #${id} not found.` };
     }
     if (/^reset$/i.test(arg)) {
       // Full reset: abort the in-flight thought and line (cancel bumps the epoch) and drop queued triggers,
       // which may carry text heard before the reset.
       this.resets++; this.cancel(); this.thinker.clear();
-      this.store.clear(); this.urge.clear(); this.fed.clear();
+      this.store.clear(); this.urge.clear(); this.fed.clear(); this.composeBackoff.clear();
       this.lastRaised = null; this.lastExplanation = null; this.state.lastInquiry = null;
       return { handled: true, text: 'Mind cleared.' };
     }
-    return { handled: true, text: 'Use /mind, /mind suppressed, /mind restore <id>, or /mind reset.' };
+    return { handled: true, text: 'Use /mind, /mind suppressed, /mind restore <id>, /mind forget <belief id>, or /mind reset.' };
   }
 }
 
-module.exports = { Mind, BUSY_PAUSE };
+module.exports = { Mind, BUSY_PAUSE, isMemoryCommand };

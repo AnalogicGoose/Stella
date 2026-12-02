@@ -24,13 +24,27 @@ test('invalid codex output falls back to local', async () => {
 test('both failing returns null without throwing', async () => {
   assert.equal(await composeLine({ candidate: { kind: 'share', content: 'x' }, recentlySaid: [], language: 'en', codex: fail, local: fail }), null);
 });
-test('speak=false returns null', async () => {
+test('speak=false is a decline, not a failure', async () => {
   const quiet = async () => JSON.stringify({ speak: false, message: '' });
-  assert.equal(await composeLine({ candidate: { kind: 'share', content: 'x' }, recentlySaid: [], language: 'en', codex: quiet, local: quiet }), null);
+  assert.deepEqual(await composeLine({ candidate: { kind: 'share', content: 'x' }, recentlySaid: [], language: 'en', codex: quiet, local: quiet }),
+    { declined: true, by: 'codex' });
 });
-test('near-repeat of a recent line is rejected', async () => {
+test('near-repeat of a recent line is declined', async () => {
   const s = say('How was the gym today?');
-  assert.equal(await composeLine({ candidate: { kind: 'question', content: 'gym' }, recentlySaid: ['How was the gym today, boss?'], language: 'en', codex: s, local: s }), null);
+  assert.deepEqual(await composeLine({ candidate: { kind: 'question', content: 'gym' }, recentlySaid: ['How was the gym today, boss?'], language: 'en', codex: s, local: s }),
+    { declined: true, by: 'codex' });
+});
+test('an aborted compose returns null at once and never falls through to local', async () => {
+  const controller = new AbortController();
+  let localCalls = 0, seen;
+  const pending = composeLine({ candidate: { kind: 'share', content: 'x' }, recentlySaid: [], language: 'en',
+    codex: (req, signal) => { seen = signal; return new Promise(() => {}); },
+    local: async () => { localCalls++; return JSON.stringify({ speak: true, message: 'Hi.' }); }, signal: controller.signal });
+  await new Promise(r => setImmediate(r));
+  controller.abort();
+  assert.equal(await pending, null);
+  assert.equal(seen.aborted, true);
+  assert.equal(localCalls, 0);
 });
 test('request carries schema, persona and untrusted candidate data', async () => {
   let seen;
