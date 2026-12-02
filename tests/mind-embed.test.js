@@ -50,3 +50,9 @@ test('relatedness uses cosine when both embeddings exist', () => {
   assert.equal(relatedness({ label: 'a', embedding: [1, 0] }, { label: 'b', embedding: [1, 0] }), 1);
   assert.equal(relatedness({ label: 'same words', embedding: [1, 0] }, { label: 'same words' }), 1);
 });
+
+test('relatedness is 0 when a label has no words longer than 2 chars', () => {
+  assert.ok(relatedness({ label: 'AI' }, { label: 'UI' }) < 0.9);
+  assert.equal(relatedness({ label: '' }, { label: '' }), 0);
+  assert.equal(relatedness({ label: 'AI' }, { label: 'night market' }), 0);
+});

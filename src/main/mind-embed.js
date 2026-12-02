@@ -41,10 +41,12 @@ const words = text => new Set(String(text ?? '').toLowerCase().replace(/[^\p{L}\
 function jaccard(a, b) {
   const left = words(a), right = words(b);
   const union = new Set([...left, ...right]);
-  return union.size ? [...left].filter(w => right.has(w)).length / union.size : 1;
+  if (!left.size || !right.size) return 0;
+  return [...left].filter(w => right.has(w)).length / union.size;
 }
 
 function relatedness(a, b) {
+  // Mixed case (only one side has an embedding) uses the word-overlap fallback.
   if (a?.embedding && b?.embedding) return cosine(a.embedding, b.embedding);
   return jaccard(a?.label, b?.label);
 }
