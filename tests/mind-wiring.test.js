@@ -10,7 +10,12 @@ test('main.js no longer references the old proactive system', () => {
   for (const gone of ['ProactiveConversation', 'ReflectionEngine', 'InitiativeTrial', "require('./proactive-conversation')"])
     assert.ok(!src.includes(gone), gone);
   assert.ok(src.includes("require('./mind')"));
-  assert.ok(src.includes('mindStore.clear()'));
+  // /memory delete-all resets the mind through Mind's full reset (store, urge, in-flight thought, pending triggers).
+  assert.match(src, /function clearMind\(\) \{ autonomy\.route\('\/mind reset'\); \}/);
+  assert.equal(src.match(/clearMind\(\)/g).length, 3, 'defined once and called from both delete-all paths');
+  // Gaming mode and fullscreen abort a running local thought.
+  assert.match(src, /patch\.gamingMode === true\) autonomy\?\.cancel\(\)/);
+  assert.match(src, /if \(active\) \{ autonomy\?\.cancel\(\);/);
 });
 
 test('old timer modules are gone', () => {

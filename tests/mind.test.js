@@ -21,7 +21,7 @@ function fixture({ cfg = {}, urge: urgeOptions = {}, vectors = {}, canRun, inter
   const thinker = { triggers: [], steps: 0, lastThoughtAt: null, cancelled: 0,
     trigger(reason, detail) { this.triggers.push([reason, detail]); },
     async step() { this.steps++; return thoughts.shift() || null; },
-    cancel() { this.cancelled++; } };
+    cancel() { this.cancelled++; }, clear() { this.cleared = (this.cleared || 0) + 1; } };
   const interests = { rows: interestRows, calls: [],
     candidates() { return this.rows; }, progress() { return []; }, active() { return this.rows; },
     route(text) { this.calls.push(text); return { handled: true, text: 'Companion interest updated.' }; } };
@@ -215,4 +215,22 @@ test('Spanish questions with an opening ¿ are answered', async () => {
   assert.match(f.mind.route('¿Qué sabes de mí?').text, /gimnasio los lunes/);
   assert.match(f.mind.route('¿En qué estás pensando?').text, /lantern festival/);
   assert.match(f.mind.route('¿Qué tienes en mente?').text, /lantern festival/);
+});
+
+test('/mind reset during an in-flight thought cancels it, clears pending triggers and absorbs nothing', async () => {
+  const f = fixture();
+  let release;
+  f.thinker.step = () => new Promise(resolve => { release = resolve; });
+  const work = f.mind.run();
+  await new Promise(r => setImmediate(r));
+  f.mind.route('/mind reset');
+  assert.equal(f.thinker.cancelled, 1);
+  assert.equal(f.thinker.cleared, 1);
+  release({ candidates: [share('lantern festival', 0.9)],
+    beliefs: [{ text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' }] });
+  assert.equal(await work, false);
+  assert.deepEqual(f.store.topics(), []);
+  assert.deepEqual(f.store.beliefs(), []);
+  assert.deepEqual(f.store.events({ kind: 'told' }), []);
+  assert.equal(f.notifications.length, 0);
 });

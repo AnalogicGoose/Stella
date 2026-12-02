@@ -499,8 +499,9 @@ autonomy = new Mind({ store: mindStore, urge: new Urge(), settings: rendererConf
     overlay.webContents.send('companion:conversation', { text, voiceUntil, replyTo }); return true;
   },
 });
-// Deleting all personal memories also clears the mind: stored events, topics and beliefs, and what it held in memory.
-function clearMind() { mindStore.clear(); autonomy.route('/mind reset'); }
+// Deleting all personal memories also fully resets the mind (/mind reset): it aborts the thought in flight, drops
+// queued triggers, and clears the store (events, topics, beliefs) and what it held in memory.
+function clearMind() { autonomy.route('/mind reset'); }
 const PORT = Number(process.env.STELLA_PORT) || 47823;
 const SOUND_EXT = /\.(mp3|wav|ogg|m4a)$/i;
 
@@ -835,7 +836,7 @@ function onFullscreen(active) {
   exclusiveGate.onFullscreen(active); // a new game session may hear the borderless suggestion again
   // Going fullscreen ends a conversation that was already open, a "Hey Stella" one too (the video's own audio would
   // otherwise keep it, and her window, alive). "Hey Stella" said in fullscreen still starts one. The hide below folds her.
-  if (active) { if (!['wake', 'commands'].includes(speech.current?.mode)) speech.cancel(); voiceSession = false; tts.cancel(); }
+  if (active) { autonomy?.cancel(); if (!['wake', 'commands'].includes(speech.current?.mode)) speech.cancel(); voiceSession = false; tts.cancel(); }
   clearTimeout(fullscreenHideTimer);
   if (!overlay || overlay.isDestroyed()) return;
   overlay.webContents.setBackgroundThrottling(false);
@@ -925,6 +926,8 @@ function updateConfig(patch) {
   }
   if (policyChanged || backendChanged) {
     if (typeof autonomy !== 'undefined') autonomy?.touch();
+    // A game is starting: free the GPU from a running local thought right away.
+    if (typeof autonomy !== 'undefined' && patch.gamingMode === true) autonomy?.cancel();
     settingsRequests.cancel(); agent.cancel(); requests.cancel();
     brain.cancel(); decisionBrain.cancel();
   }
@@ -1531,7 +1534,7 @@ function main() {
     let lastActivityCategory = null;
     const observeActivity = async () => {
       const p = permissions(config.load().privacy);
-      if (!p.contextForeground || !autonomy.enabled()) return;
+      if (!sessionAvailable || !p.contextForeground || !autonomy.enabled()) return; // never the lock screen
       const foregroundApp = (await pcContext.snapshot('companion-conversation', ['contextForeground'])).foreground;
       if (typeof foregroundApp?.app !== 'string') return;
       // The title only shapes the category, and only with Titles allowed; it is never passed on.

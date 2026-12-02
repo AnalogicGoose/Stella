@@ -40,6 +40,8 @@ class Mind {
     Object.assign(this, { store, thinker, urge, settings, journal, interests, continuity, canRun,
       blockedReason, notify, canBringUp, codex, local, embedFn, warmVoice, now });
     this.busy = false; this.closed = false; this.epoch = 0; this.done = Promise.resolve();
+    // Bumped only by /mind reset: a thought begun before a reset is never absorbed after it.
+    this.resets = 0;
     this.said = []; this.deferredUntil = 0; this.lastRaised = null; this.lastExplanation = null;
     this.lastCategory = null; this.away = false; this.awaySince = null;
     // Source key -> signature of the state already fed into the urge.
@@ -110,7 +112,9 @@ class Mind {
 
   async admit({ key, kind, urgeKind, label, content, value, source, data }) {
     if (!this.canBringUp(label) || !this.canBringUp(content)) return null;
+    const resets = this.resets;
     const embedding = await this.embedFn(label);
+    if (resets !== this.resets) return null;
     const candidate = { label, embedding };
     const blocked = this.store.topics({ includeSuppressed: true }).filter(t => t.suppressed)
       .some(t => t.key === key || relatedness(candidate, t) >= NEAR_DUPLICATE);
@@ -157,12 +161,15 @@ class Mind {
   }
 
   async absorb(thought) {
+    const resets = this.resets;
     for (const c of thought.candidates) {
+      if (resets !== this.resets) return;
       const kind = TOPIC_KIND[c.kind] || 'share';
       await this.admit({ key: `${kind}:${normalized(c.topic)}`, kind, urgeKind: c.kind, label: c.topic,
         content: c.content, value: c.value, source: 'thinker' });
     }
     for (const b of thought.beliefs) {
+      if (resets !== this.resets) return;
       this.store.belief({ text: b.text, data: null, confidence: b.confidence, source: b.source });
       // belief() returns a forgotten belief's tombstone unchanged; only a live belief earns a told event.
       if (b.source === 'told' && this.store.beliefs().some(x => x.text === b.text)) this.store.record('told', { text: b.text });
@@ -183,12 +190,12 @@ class Mind {
   async run() {
     if (!this.enabled() || this.busy) return false;
     this.busy = true;
-    const epoch = this.epoch;
+    const epoch = this.epoch, resets = this.resets;
     let finish; this.done = new Promise(resolve => { finish = resolve; });
     try {
       this.settleIgnored();
       const thought = await this.thinker.step();
-      if (!this.enabled()) return false;
+      if (!this.enabled() || resets !== this.resets) return false;
       if (thought) await this.absorb(thought);
       await this.feedSources();
       if (this.now() < this.deferredUntil) return false;
@@ -309,6 +316,9 @@ class Mind {
       return { handled: true, text: `Topic #${id} restored.` };
     }
     if (/^reset$/i.test(arg)) {
+      // Full reset: abort the in-flight thought and line (cancel bumps the epoch) and drop queued triggers,
+      // which may carry text heard before the reset.
+      this.resets++; this.cancel(); this.thinker.clear();
       this.store.clear(); this.urge.clear(); this.fed.clear();
       this.lastRaised = null; this.lastExplanation = null; this.state.lastInquiry = null;
       return { handled: true, text: 'Mind cleared.' };

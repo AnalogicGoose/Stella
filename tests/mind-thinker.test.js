@@ -112,3 +112,11 @@ test('only one thought runs at a time and cancel aborts the call', async () => {
   assert.equal(signal.aborted, true);
   assert.equal(await first, null);
 });
+test('clear drops pending triggers so nothing is thought about them', async () => {
+  let calls = 0;
+  const th = make({ chat: async () => { calls++; return EMPTY; } });
+  th.trigger('heard', { heard: 'something said before a reset' });
+  th.clear();
+  assert.equal(await th.step(), null);
+  assert.equal(calls, 0);
+});

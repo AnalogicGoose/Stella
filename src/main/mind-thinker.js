@@ -48,6 +48,7 @@ class Thinker {
   }
   trigger(reason, detail) { this.pending.set(reason, detail); }
   cancel() { this.controller?.abort(); }
+  clear() { this.pending.clear(); }
   prompt(triggers) {
     const { store } = this;
     const all = store.topics({ includeSuppressed: true });
