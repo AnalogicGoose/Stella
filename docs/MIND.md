@@ -38,8 +38,15 @@ companion switches (Start conversations, Companion check-ins, agent) to be on.
 | Switch | Effect |
 |---|---|
 | `memoryEnabled` | Off: nothing is observed, thought or said by the mind. |
+| `contextEvents` | Needed to notice that you went idle and came back (away and return). Windows lock, unlock, suspend and resume are recorded without it. |
 | `contextForeground` | Needed to record app and activity category. Presence is recorded without it. |
 | `contextTitles` | Lets the window title help pick a category. The title is never stored. |
+
+Natural-language memory commands ("remember…", "recuerda…", "forget #3",
+"olvida…", "edit memory…") go to personal memory and are never handed to the
+thinker. Beliefs that mention passwords, PINs, tokens, addresses, health,
+medical, bank or salary details (English or Spanish) are dropped before they are
+stored, and the thinker is told never to record them.
 
 Events older than 120 days are pruned (checked once a day). Gaming mode and
 fullscreen stop her from speaking but not from recording what happens.
@@ -63,9 +70,10 @@ is not available, Stella starts it (at most once per 10 minutes). It is never
 started just by launching the app.
 
 A thought sees recent events, her top topics, suppressed topics (off-limits) and
-current beliefs. It can produce up to three things she might say (a question, an
+current beliefs (the 40 strongest, by confidence and then recency). It can produce up to three things she might say (a question, an
 offer, something to share, something she wants to do with you, or a reaction) and
-up to three beliefs.
+up to three beliefs. A belief that only rewords one she already holds (word
+overlap of 0.9 or more) is skipped.
 
 Thinking pauses while you are talking to her, while she is speaking, while a
 reply window to a spoken check-in is open, during fullscreen and in Gaming mode.
@@ -94,8 +102,12 @@ for ten minutes.
 
 **Wording.** The line is composed by Codex first. If Codex fails or is
 unavailable, the local `qwen3.5:9b` model writes it, so she stays present. She
-sees her recent lines and stays silent rather than repeat herself. Her voice
-comes from the persona in `personality.js`.
+sees her recent lines and stays silent rather than repeat herself. When the
+model chooses silence or a near-repeat, that topic leaves the queue and is not
+composed again for 30 minutes. Wording gives up after 45 seconds, and stopping
+her (Gaming mode, fullscreen, `/mind reset`) aborts a line being composed without
+falling back to the local model. Her voice comes from the persona in
+`personality.js`.
 
 **Why.** Ask "Why did you bring that up?" within 15 minutes of a line and she
 tells you the reason.
@@ -108,28 +120,43 @@ Your reply to something she raised is classified:
 |---|---|
 | Engaged | The topic's weight goes up. |
 | Short (three words or fewer) | Weight goes down. |
-| Ignored (no reply within 10 minutes) | Weight goes down. |
+| Ignored (no reply within 10 minutes, or she says something else first) | Weight goes down. |
 | Later ("not now", "ahora no", "plus tard"…) | The topic is set aside and she waits ten minutes. |
 | Dismissed | The topic is suppressed for good. |
 
-Any "drop it", "forget that", "stop bringing that up" or equivalent (English,
-Spanish, Portuguese, French) in reply to her line suppresses that topic. She
-acknowledges it once. Topics that are near duplicates (embedding similarity of
+A message counts as a reply to her line when it answers that line (it carries
+the line's reply id, as a voice or chat reply to her line does). A reply is fully
+classified. "Stop bringing that up", "ya basta" and similar phrases dismiss
+anywhere in a reply; "drop it", "forget that", "no me interesa" and similar
+phrases dismiss only in a reply of six words or fewer. A negated phrase ("don't
+forget it", "no olvides eso") is never a dismissal. "Later" counts only when the
+reply is just a later phrase ("not now", "ahora no", "plus tard", "I'm busy"), so
+"see you later!" or "I was busy all day" are ordinary replies.
+
+Within ten minutes of her line, a message that does not answer it is ordinary
+conversation, unless the whole message is a short dismissal or later phrase of six
+words or fewer ("forget that", "olvídate de eso", "not now", "ahora no"). Slash
+commands are never reactions. Dismissals and "later" end the voice turn; she
+acknowledges once in text.
+
+Dismissal covers English, Spanish, Portuguese (including "esqueça"/"esquecer")
+and French. Topics that are near duplicates (embedding similarity of
 0.9 or more) are suppressed along with it, and each one is listed so you can see
-what was caught. If the topic came from an interest or a project question, that
+what was caught. If a suppressed topic (the one you dismissed or one caught with it) came from an interest or a project question, that
 interest or question is dismissed too. Dismissal needs no confirmation.
 
 ## Asking about her mind
 
 Natural questions work in English and Spanish: "What's on your mind?" ("¿En qué
 estás pensando?") shows her strongest topics, and "What do you know about me?"
-("¿Qué sabes de mí?") lists her beliefs about you.
+("¿Qué sabes de mí?") lists her beliefs about you (the 20 strongest, with ids).
 
 | Command | What it does |
 |---|---|
 | `/mind` | Her top topics and her beliefs. |
 | `/mind suppressed` | Suppressed topics, with the topic each one was caught alongside. |
-| `/mind restore <id>` | Un-suppress a topic and any topics suppressed because of it. |
+| `/mind restore <id>` | Un-suppress a topic and any topics suppressed because of it. Only the mind topic comes back: an interest or project question dismissed with it stays dismissed. |
+| `/mind forget <id>` | Forget one belief (ids are shown by "What do you know about me?" and `/mind`). It is never re-learned from the same text. |
 | `/mind reset` | Clear her mind: events, topics and beliefs (including the suppressed list). |
 
 `/memory delete-all` also resets the mind.
@@ -143,6 +170,10 @@ estás pensando?") shows her strongest topics, and "What do you know about me?"
   evidence is still collected and reviewable (see
   [GROUNDED-CURIOSITY.md](GROUNDED-CURIOSITY.md)), but the reflection step that
   marked questions to ask later was removed. This is a known gap for slice 2.
+- **"Build together" is not offered from her lines.** A line she raises from an
+  interest does not start interest collaboration in slice 1.
+- **"That's wrong" does not correct a belief.** Her lines come from topics, not
+  beliefs, so there is no belief to tie the correction to. Use `/mind forget <id>`.
 - No rhythm or reaction neural networks yet, and no control-room view of her mind.
   Use `/mind` for now.
 
