@@ -21,34 +21,52 @@ const DISMISS_PROTOTYPES = [
 ];
 
 // Rules run against normalized text: lowercase, accents stripped, ’ -> '.
-const DISMISS_RULES = [
-  /\bforget (that|it|about)\b/,
-  /\bdrop (it|that)\b/,
-  /\bstop (talking|bringing) (about|up)\b/,
-  /\benough with\b/,
-  /\bi don'?t care about\b/,
-  /\bnot interested\b/,
-  /\bolvid(a|ate|alo|ala)\b/,
-  /\bdeja (de hablar|eso)\b/,
-  /\bya basta\b/,
-  /\bno me interesa\b/,
-  /\besquece\b/,
-  /\bpara de falar\b/,
-  /\bnao me interessa\b/,
-  /\barrete\b/,
-  /\boublie\b/,
+// Strong phrases only ever mean "stop this topic", so they count anywhere in a reply to her line.
+const STRONG_DISMISS = [
+  /\bstop (talking|bringing) (about|up)\b/g,
+  /\bstop bringing (that|it|this) up\b/g,
+  /\bnever bring (that|it|this) up\b/g,
+  /\benough with\b/g,
+  /\bdeja de (hablar|mencionar)\b/g,
+  /\bya basta\b/g,
+  /\bno quiero hablar de eso\b/g,
+  /\bpara de falar\b/g,
+  /\barrete de parler\b/g,
 ];
+// Weak phrases also appear in ordinary requests ("drop it in the folder"), so they count only in a short reply.
+const WEAK_DISMISS = [
+  /\bforget (that|it|about)\b/g,
+  /\bdrop (it|that)\b/g,
+  /\bi don'?t care\b/g,
+  /\bnot interested\b/g,
+  /\bolvid(a|ate|alo|ala)\b/g,
+  /\bdeja eso\b/g,
+  /\bno me interesa\b/g,
+  /\besquec(e|er|a)\b/g,
+  /\bnao me interessa\b/g,
+  /\barrete\b/g,
+  /\boublie\b/g,
+];
+// "don't forget it", "no olvides", "never drop it": a negated dismissal word is not a dismissal.
+const NEGATED = /\b(?:don'?t|do not|never|no|nao|ne)\s+$/;
+const SHORT_REPLY_WORDS = 6;
 
-const LATER_RULES = [
-  /\bnot now\b/,
-  /\blater\b/,
-  /\bbusy\b/,
-  /\bahora no\b/,
-  /\bmas tarde\b/,
-  /\bdame un minuto\b/,
-  /\bagora nao\b/,
-  /\bplus tard\b/,
-];
+// A whole message that is nothing but a dismissal or "later" phrase, with a little filler around it.
+const FILLER = '(?:ok|okay|ugh|uh|um|hmm|hey|please|pls|sorry|seriously|honestly|just|nah|no|bueno|vale|ya|stella|boss|' +
+  'por favor|perdon|desculpa|already)';
+const DISMISS_PHRASE = '(?:forget (?:that|it|this|about (?:that|it|this))|drop (?:it|that|this)|' +
+  'stop (?:talking about|bringing up|mentioning) (?:that|it|this)|stop bringing (?:that|it|this) up|' +
+  "enough (?:with (?:that|it|this)|already)|(?:i'?m )?not interested|i don'?t care|" +
+  'olvid(?:a|ate|alo|ala)(?: de)?(?: eso| esto)?|deja eso|ya basta(?: con eso)?|basta ya|no me interesa|' +
+  'esquec(?:e|er|a)(?: isso| disso)?|para de falar(?: disso| nisso)?|nao me interessa|' +
+  'oublie(?: ca)?|arrete(?: avec ca| de parler de ca)?)';
+const LATER_PHRASE = "(?:not now|not right now|maybe later|later|another time|i'?m busy|busy right now|" +
+  'ahora no|mas tarde|luego|despues|otro dia|dame un minuto|estoy ocupad[oa]|' +
+  'agora nao|mais tarde|depois|plus tard|pas maintenant)';
+const standalone = phrase =>
+  new RegExp(String.raw`^(?:${FILLER}[,.!\s]+)*${phrase}(?:[,.!\s]+(?:${phrase}|${FILLER}))*[.!\s]*$`);
+const STANDALONE_LATER = standalone(LATER_PHRASE);
+const STANDALONE_REACTION = standalone(`(?:${DISMISS_PHRASE}|${LATER_PHRASE})`);
 
 function normalize(text) {
   return String(text).toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\u2019/g, "'");
@@ -69,11 +87,21 @@ function prototypeVectors(embedFn) {
   return pending;
 }
 
+const wordCount = norm => norm.split(/\s+/).filter(Boolean).length;
+const isCommand = text => /^\s*\//.test(String(text));
+// True when a rule matches somewhere that is not directly negated ("don't forget it").
+function hit(rules, norm) {
+  return rules.some(re => [...norm.matchAll(re)].some(m => !NEGATED.test(norm.slice(0, m.index))));
+}
+
+// Full classification of a reply to her line (the reply carried her line's replyTo).
 async function classifyReaction({ text, latencyMs, embedFn = embed }) {
   if (text === null || text === undefined) return 'ignored';
+  if (isCommand(text)) return null;
   const norm = normalize(text).trim();
-  if (DISMISS_RULES.some((re) => re.test(norm))) return 'dismissed';
-  if (LATER_RULES.some((re) => re.test(norm))) return 'later';
+  const words = wordCount(norm);
+  if (hit(STRONG_DISMISS, norm) || (words <= SHORT_REPLY_WORDS && hit(WEAK_DISMISS, norm))) return 'dismissed';
+  if (STANDALONE_LATER.test(norm)) return 'later';
 
   try {
     const vec = await embedFn(String(text));
@@ -83,8 +111,17 @@ async function classifyReaction({ text, latencyMs, embedFn = embed }) {
     }
   } catch { /* embeddings are optional */ }
 
-  const words = norm.split(/\s+/).filter(Boolean).length;
   return words <= SHORT_MAX_WORDS ? 'short' : 'engaged';
 }
 
-module.exports = { classifyReaction, DISMISS_PROTOTYPES };
+// A message without her line's replyTo: only a short standalone dismissal or "later" phrase is a reaction.
+function standaloneReaction(text) {
+  if (typeof text !== 'string' || isCommand(text)) return null;
+  const norm = normalize(text).trim();
+  if (!norm || wordCount(norm) > SHORT_REPLY_WORDS) return null;
+  if (!STANDALONE_REACTION.test(norm)) return null;
+  if (hit(STRONG_DISMISS, norm) || hit(WEAK_DISMISS, norm)) return 'dismissed';
+  return STANDALONE_LATER.test(norm) ? 'later' : null;
+}
+
+module.exports = { classifyReaction, standaloneReaction, DISMISS_PROTOTYPES };

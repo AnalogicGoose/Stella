@@ -32,3 +32,27 @@ test('prototypes are embedded once per embedFn', async () => {
   await run('xx again please now ok', embedFn);
   assert.equal(calls - first, 1);
 });
+
+// Ordinary requests that only contain a dismissal or "later" word somewhere are not reactions.
+const { standaloneReaction } = require('../src/main/mind-reactions');
+const ORDINARY = ["don't forget it, I want to keep working on that", "I don't care about the price, I want it",
+  'drop it in the downloads folder please', "I was busy all day building it, it's going great", 'see you later!'];
+for (const text of ORDINARY) {
+  test(`matched reply is neither dismissed nor later: ${text}`, async () =>
+    assert.ok(['engaged', 'short'].includes(await run(text))));
+  test(`unmatched message is not a reaction: ${text}`, () => assert.equal(standaloneReaction(text), null));
+}
+for (const text of ['no olvides eso', 'never drop it', 'do not forget that', 'não esqueça isso', 'no forget it'])
+  test(`negated dismissal is not a dismissal: ${text}`, async () => assert.notEqual(await run(text), 'dismissed'));
+for (const text of ['esqueça isso', 'esquecer isso', 'esquece'])
+  test(`Portuguese dismissal: ${text}`, async () => assert.equal(await run(text), 'dismissed'));
+for (const text of ['forget that', 'Drop it.', 'olvídate de eso', 'ok, forget it', 'esqueça isso', 'ya basta', 'forget that, not now'])
+  test(`standalone dismissal: ${text}`, () => assert.equal(standaloneReaction(text), 'dismissed'));
+for (const text of ['not now', 'Ahora no.', 'later', 'más tarde', 'not now, sorry'])
+  test(`standalone later: ${text}`, () => assert.equal(standaloneReaction(text), 'later'));
+test('standalone rules stop at six words', () =>
+  assert.equal(standaloneReaction('please please please please please forget that'), null));
+test('slash commands are never reactions', async () => {
+  assert.equal(await run('/mind forget 3'), null);
+  assert.equal(standaloneReaction('/interests dismiss 1'), null);
+});
