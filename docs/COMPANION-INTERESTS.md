@@ -29,22 +29,15 @@ not user participation or completed work. The mind's availability checks and
 
 ## Private creative drafts
 
-An active interest can become a small creative pursuit. At a later eligible
-conversation opportunity, Stella can choose to wait or write a draft in her own
-local journal. A draft contains material you can read, such as a scene, puzzle,
-or game mechanic. She can save one follow-up and use it to make a second draft
-on another day, even after a restart. A draft with an open follow-up gives Stella
-a curious tone and takes priority over unstarted ideas. A finished draft gives
-her a pleased tone and frees the next attempt for another interest. If she
-shares her work aloud, curiosity makes the delivery a little quicker and
-satisfaction makes it a little more relaxed. The mind's availability rules apply. The drafts and next step are available in
-`/interests show <id>`.
+An active interest can become a small creative pursuit, but Stella no longer
+writes drafts on her own: the earlier autonomous generation, with its daily limit
+and spacing, was removed. Drafts are now written only through the **Build
+together** flow described below. A draft contains material you can read, such as a
+scene, puzzle, or game mechanic, and can have a saved follow-up for a later
+session. The drafts and next step are available in `/interests show <id>`.
 
-Draft attempts use the existing tool-free Codex connection and have their own
-persisted limit of one per local day, at least twenty hours apart. Only the
-interest, its previous draft and the proposed next step are supplied. New
-progress can take precedence over ordinary small talk, and Stella can choose
-silence. A draft stays available for review either way. The private workspace is
+Draft work uses the existing tool-free Codex connection. Only the interest, its
+previous draft and the proposed next step are supplied. The private workspace is
 part of Stella's SQLite journal. It stores generated text and has no desktop,
 web or user-file actions.
 
