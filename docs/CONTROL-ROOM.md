@@ -13,7 +13,7 @@ It is one small rounded window in her Orbit style:
 | Sound & voice | Volume + mute, Hey Stella, spoken replies, speak typed replies, speak check-ins, reply to check-ins, voice preview | Voice engine & files: engine, model folder / processing, Python, reference WAV and words, custom sounds |
 | Memory | Recent chats, personal memory (and, when on: learn, review changes, offer to remember, recall, keep for), review/export, clear | — |
 | Reminders | Upcoming reminders with Move / Cancel | — |
-| Behavior & awareness | Wander, idle gestures, mood, notice window changes, evening recap card, start conversations, companion check-ins, "She can see" chips, system tools, screen vision | Her initiative: reflection, quiet trial, routines, project evidence, daily review + recap, interests |
+| Behavior & awareness | Wander, idle gestures, mood, notice window changes, evening recap card, start conversations, companion check-ins (how she decides to speak: [MIND.md](MIND.md)), "She can see" chips, system tools, screen vision | Her initiative: project questions and interests, routines, project evidence, daily review + recap, interests |
 | Codex & project | Connection, project folder, model, reasoning effort | Advanced: Codex path |
 | App | Version + check/restart, display, preferred browser, language, start with Windows | More: Crunchyroll profile, build info |
 

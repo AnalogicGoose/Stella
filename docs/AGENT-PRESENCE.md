@@ -62,39 +62,19 @@ style. The model receives her current decorative mood, routine, actual abilities
 recent task evidence and recent conversation. It is explicitly instructed to avoid
 reciting profile facts, lore, repeated greetings or recurring catchphrases.
 
-The active `ProactiveConversation` service considers a conversation every 5–15
-minutes while available. It rotates permitted foreground app/title context,
-explicitly saved facts, speculative open inquiries and smalltalk. Codex can choose
-silence. Persisted topic hashes and recent message similarity suppress repetition.
-Delivered remarks enter foreground chat history, so a reply has its question in
-context. Disabling activity context still allows general conversation; disabling
-autonomy or proactive conversation stops these opportunities entirely.
-
-Separate `CognitiveFoundation` / `ReflectionEngine` services persist tentative
-questions from app patterns and [saved project evidence](GROUNDED-CURIOSITY.md).
-Reflection compares fresh evidence revisions with previous hypotheses, at most
-twice per rolling hour. Project records require Memory/recall and the project
-curiosity switch; whole source payloads follow the memory prompt budget and are
-sent to OpenAI for private reflection. Changed/forgotten sources invalidate their
-dependent speculative reviews. App-pattern inquiries stay private; eligible
-grounded questions share the conversation scheduler, a six-hour global question
-budget and a twenty-four-hour topic cooldown. Explicit categorical feedback and
-topic dismissals are respected. This is not a record of user intent or emotion.
-Both background services share a tool-free, history-free Codex adapter. They
-cannot capture screenshots, click, execute commands or change personal memories.
-The older `autonomy.js` observer remains in the repository but is not constructed
-by `main.js`; its 90-second/twelve-attempt screen loop is not the active runtime.
-
-[Chosen interests](COMPANION-INTERESTS.md) add a bounded daily choice/refinement of
-a creative focus within an existing conversation opportunity. These stay separate
-from user goals and personal facts and can guide later conversation. PC awareness
-includes review/disable controls; pauses and dismissals are respected.
+Stella's persistent local mind decides when she speaks; see [MIND.md](MIND.md).
+There is no fixed schedule. She records presence and activity category, thinks
+privately on a local model, and speaks when something is on her mind and you are
+reachable. Delivered remarks enter foreground chat history, so a reply has its
+question in context. Disabling autonomy or proactive conversation stops her from
+speaking on her own. Saved project evidence ([GROUNDED-CURIOSITY.md](GROUNDED-CURIOSITY.md))
+and [chosen interests](COMPANION-INTERESTS.md) remain reviewable and are offered to
+the mind as topics. None of this is a record of user intent or emotion.
 
 Foreground requests cancel pending background reasoning. Locked/suspended
-sessions, dictation and fullscreen block reflection and conversation. Conversation
-also waits while hidden, chat is open, presentation cannot speak or the user has
-been idle for five minutes. Gaming mode pauses both. No missed conversations are
-queued for a later burst.
+sessions, dictation, fullscreen and Gaming mode block speech; she also waits while
+hidden, chat is open, presentation cannot speak or you have been idle for five
+minutes. Missed moments are not queued for a later burst.
 
 Generated remarks use the existing local speech pipeline when **Sound → Speak chat
 replies** is enabled. The separate opt-in controls for the existing Hey Stella
@@ -103,7 +83,7 @@ listener are described in [WAKE-WORD.md](WAKE-WORD.md).
 ## Data and controls
 
 **PC awareness → Agent presence** controls system tools, foreground screen vision,
-companion conversations and private inquiry reflection. The obsolete proactive
+companion conversations. The obsolete proactive
 screen/observation-interval preferences remain compatible in saved configuration
 but are no longer offered as working controls. All apps remain eligible by
 default, including newly installed apps; there is no allowlist to maintain.
@@ -152,20 +132,9 @@ when **Remember recent chats** is enabled in the Control room.
 
 ## Quiet check-in trial
 
-Start a one-day trial in **Control room → PC awareness → Quiet trial**.
-Stella evaluates her usual opportunities using the enabled context sources.
-She keeps proposed text, a reason for the check-in, and counts for quiet,
-blocked, or repeated opportunities. The log stays local and expires after
-seven days. Existing drafts can be considered during the trial. Private
-draft work and notifications wait until check-ins resume.
-
-Say **Show me the quiet trial** to review the decisions, model calls and
-latency. Use `/companion trial rate <number> welcome`, `bad-timing`, or
-`repetitive`. Recent bad timing increases the gap between ordinary
-opportunities by five minutes. A topic rated repetitive is set aside for
-a day. Check-ins stay quiet after the trial ends until you explicitly
-resume them. During live check-ins, **Why did you bring that up?** explains
-the reason Stella used for a recently delivered check-in.
+The quiet trial was removed when Stella's mind replaced timed check-ins; see
+[MIND.md](MIND.md). During live check-ins, **Why did you bring that up?** still
+explains the reason for a recently delivered line.
 
 ## Validation
 

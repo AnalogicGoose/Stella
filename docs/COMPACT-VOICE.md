@@ -7,7 +7,7 @@ the text composer remains a draft you can review before sending. Choose
 
 With **Speak check-ins** on, Stella can say her optional companion remarks
 aloud. These include welcomes after returning to the PC, new drafts, and other
-remarks she chooses to share when available. Windows idle time is sampled
+remarks she chooses to share when available (see [MIND.md](MIND.md)). Windows idle time is sampled
 locally, and the return trigger respects PC event awareness and a thirty-minute
 cooldown. Agent suggestions continue to appear as text.
 
