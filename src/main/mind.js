@@ -1,0 +1,319 @@
+'use strict';
+const { createHash } = require('node:crypto');
+const { permissions } = require('./pc-context');
+const { embed, relatedness } = require('./mind-embed');
+const { classifyReaction } = require('./mind-reactions');
+const { composeLine } = require('./mind-voice');
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const VOICE_WINDOW = 30_000;
+const BUSY_PAUSE = 10;
+const REPLY_WINDOW = 10 * MINUTE;
+const EXPLAIN_WINDOW = 15 * MINUTE;
+const RETURN_AWAY = 5 * MINUTE;
+const NEAR_DUPLICATE = 0.9;
+const ENGAGED = 0.3;
+const COOLED = -0.15;
+// Values for topics fed from existing sources rather than from a thought.
+const SOURCE_VALUE = { interest: 0.4, inquiry: 0.6, project: 0.5 };
+// Thinker candidate kinds mapped onto stored topic kinds.
+const TOPIC_KIND = { question: 'question', share: 'share', want: 'want', offer: 'want', react: 'share' };
+const EXPLAIN = /^why did you (?:bring (?:that|this|it) up|say (?:that|this)|speak up)[.!?\s]*$/i;
+const ON_MIND = /^(?:what(?:'|’)?s on your mind|what are you thinking about|en qu[eé] (?:est[aá]s pensando|piensas)|qu[eé] tienes en (?:la )?mente)[?.!\s]*$/i;
+const ABOUT_ME = /^(?:what do you know about me|qu[eé] sabes (?:de|sobre) m[ií])[?.!\s]*$/i;
+const REASON = {
+  question: 'I had a question on my mind about', share: 'I wanted to share something about',
+  want: 'I wanted to do something with you about', project: 'I was thinking about your project:',
+  interest: 'I was curious about', activity: 'I noticed', habit: 'I noticed a habit:',
+};
+
+const hash = text => createHash('sha256').update(text).digest('hex');
+const normalized = text => String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const words = text => String(text).trim().split(/\s+/).filter(Boolean).length;
+
+// Stella's mind: events in, topics and beliefs learned, and she speaks when the urge is strong enough.
+class Mind {
+  constructor({ store, thinker, urge, settings, journal, interests, continuity = () => null,
+    canRun = () => true, blockedReason = () => '', notify, canBringUp = () => true, codex, local,
+    embedFn = embed, warmVoice = () => {}, now = Date.now }) {
+    Object.assign(this, { store, thinker, urge, settings, journal, interests, continuity, canRun,
+      blockedReason, notify, canBringUp, codex, local, embedFn, warmVoice, now });
+    this.busy = false; this.closed = false; this.epoch = 0; this.done = Promise.resolve();
+    this.said = []; this.deferredUntil = 0; this.lastRaised = null; this.lastExplanation = null;
+    this.lastCategory = null; this.away = false; this.awaySince = null;
+    // Source key -> signature of the state already fed into the urge.
+    this.fed = new Map();
+    this.state = { lastInquiry: null };
+  }
+
+  enabled() {
+    const cfg = this.settings();
+    return !this.closed && cfg.autonomyEnabled !== false && cfg.proactiveEnabled !== false &&
+      cfg.agentEnabled !== false && permissions(cfg.privacy).memoryEnabled && cfg.visible !== false;
+  }
+  status() {
+    return { enabled: this.enabled(), busy: this.busy, urge: this.urge.current().length,
+      lastThoughtAt: this.thinker.lastThoughtAt };
+  }
+  cancel() { this.epoch++; this.thinker.cancel(); }
+  touch() { this.epoch++; this.state.lastInquiry = null; }
+  defer(minutes = 60) {
+    this.deferredUntil = Math.max(this.deferredUntil, this.now() + Math.max(0, Math.min(60, minutes)) * MINUTE);
+  }
+  close() { this.closed = true; this.cancel(); }
+
+  observe(kind, data = {}) {
+    if (!this.enabled()) return false;
+    if (kind === 'activity') {
+      // Titles may only shape the category upstream; they are never stored.
+      data = { app: typeof data.app === 'string' ? data.app.slice(0, 80) : null, category: data.category ?? null };
+    }
+    try { this.store.record(kind, data); } catch { return false; }
+    if (kind === 'presence' && data.state === 'return' && data.awayMs >= RETURN_AWAY) {
+      this.thinker.trigger('return', { awayMs: data.awayMs });
+    } else if (kind === 'activity' && data.category && data.category !== this.lastCategory) {
+      this.lastCategory = data.category;
+      this.thinker.trigger('activity', { category: data.category });
+    } else if (kind === 'talk' && data.reaction) {
+      this.thinker.trigger('reply', { topic: data.topic, reaction: data.reaction });
+    } else if (kind === 'told') {
+      this.thinker.trigger('told', { text: data.text });
+    }
+    return true;
+  }
+
+  observeIdle(seconds) {
+    const wasAway = this.away;
+    this.away = Number.isFinite(seconds) && seconds >= 300;
+    if (!Number.isFinite(seconds)) return;
+    if (this.away && !wasAway) {
+      this.awaySince = this.now() - seconds * 1000;
+      this.observe('presence', { state: 'away', awayMs: seconds * 1000 });
+    } else if (wasAway && seconds < 30) {
+      this.observe('presence', { state: 'return', awayMs: this.now() - this.awaySince });
+    }
+  }
+
+  hear(text) {
+    if (!this.enabled() || typeof text !== 'string' || !text.trim()) return;
+    // Only the word count is stored; the text itself goes to the local thinker.
+    try { this.store.record('talk', { from: 'owner', words: words(text) }); } catch { return; }
+    this.thinker.trigger('heard', { heard: text });
+  }
+
+  // Lower for recently raised topics: linear recovery over a day, floor 0.1.
+  novelty(topic) {
+    if (topic.lastRaised == null) return 1;
+    return Math.min(1, Math.max(0.1, (this.now() - topic.lastRaised) / DAY));
+  }
+
+  async admit({ key, kind, urgeKind, label, content, value, source, data }) {
+    if (!this.canBringUp(label) || !this.canBringUp(content)) return null;
+    const embedding = await this.embedFn(label);
+    const candidate = { label, embedding };
+    const blocked = this.store.topics({ includeSuppressed: true }).filter(t => t.suppressed)
+      .some(t => t.key === key || relatedness(candidate, t) >= NEAR_DUPLICATE);
+    if (blocked) return null;
+    const topic = this.store.topic({ key, kind, label, embedding });
+    if (topic.suppressed) return null;
+    this.urge.add({ topicId: topic.id, kind: urgeKind, content, value, weight: topic.weight,
+      novelty: this.novelty(topic), source, data });
+    return topic;
+  }
+
+  // Feed one source state at most once; a changed signature feeds it again.
+  async feed(key, signature, entry) {
+    if (this.fed.get(key) === signature) return;
+    this.fed.set(key, signature);
+    await this.admit({ key, ...entry });
+  }
+
+  async feedSources() {
+    for (const row of this.interests?.candidates() || []) {
+      if (!row?.focus) continue;
+      await this.feed(`interest:${row.id}`, JSON.stringify([row.focus, row.question, row.status]), {
+        kind: 'interest', urgeKind: 'share', label: row.focus, content: row.question || row.focus,
+        value: SOURCE_VALUE.interest, source: 'interest', data: { interestId: row.id } });
+    }
+    if (this.journal?.allowed()) {
+      const rows = this.journal.conversationCandidates ? this.journal.conversationCandidates() : this.journal.list(20);
+      for (const row of rows) {
+        if (row.status !== 'open' || row.next_step !== 'ask_later') continue;
+        await this.feed(`inquiry:${row.id}`, JSON.stringify([row.question, row.evidence_revision || 0]), {
+          kind: 'question', urgeKind: 'question', label: row.subject || row.question, content: row.question,
+          value: SOURCE_VALUE.inquiry, source: 'inquiry',
+          data: { inquiryId: row.id, subject: row.subject, revision: row.evidence_revision } });
+      }
+    }
+    const saved = this.continuity();
+    const goal = (Array.isArray(saved) ? saved : saved ? [saved] : [])
+      .find(row => row?.type === 'goal' && row.status === 'active' && row.text && row.next_step);
+    if (goal) {
+      await this.feed(`project:${goal.id ?? goal.text}`, JSON.stringify([goal.text, goal.next_step]), {
+        kind: 'project', urgeKind: 'project', label: goal.text, content: `${goal.text}. Next step: ${goal.next_step}`,
+        value: SOURCE_VALUE.project, source: 'project', data: { goalId: goal.id } });
+    }
+  }
+
+  async absorb(thought) {
+    for (const c of thought.candidates) {
+      const kind = TOPIC_KIND[c.kind] || 'share';
+      await this.admit({ key: `${kind}:${normalized(c.topic)}`, kind, urgeKind: c.kind, label: c.topic,
+        content: c.content, value: c.value, source: 'thinker' });
+    }
+    for (const b of thought.beliefs) {
+      this.store.belief({ text: b.text, data: null, confidence: b.confidence, source: b.source });
+      if (b.source === 'told') this.store.record('told', { text: b.text });
+    }
+  }
+
+  topicById(id) { return this.store.topics({ includeSuppressed: true }).find(t => t.id === id) || null; }
+
+  // A raised topic nobody answered within the reply window counts as ignored.
+  settleIgnored() {
+    const last = this.lastRaised;
+    if (!last || this.now() - last.at < REPLY_WINDOW) return;
+    this.lastRaised = null;
+    this.store.adjust(last.topicId, COOLED);
+    this.store.record('talk', { from: 'owner', topicId: last.topicId, reaction: 'ignored', latencyMs: null });
+  }
+
+  async run() {
+    if (!this.enabled() || this.busy) return false;
+    this.busy = true;
+    const epoch = this.epoch;
+    let finish; this.done = new Promise(resolve => { finish = resolve; });
+    try {
+      this.settleIgnored();
+      const thought = await this.thinker.step();
+      if (!this.enabled()) return false;
+      if (thought) await this.absorb(thought);
+      await this.feedSources();
+      if (this.now() < this.deferredUntil) return false;
+      const pick = this.urge.ready();
+      if (!pick || !this.canRun()) return false;
+      const topic = this.topicById(pick.topicId);
+      if (!topic || topic.suppressed) { this.urge.drop(pick.topicId); return false; }
+      const cfg = this.settings();
+      const voice = cfg.proactiveVoice === true && cfg.ttsEnabled === true && !cfg.muted;
+      if (voice) this.warmVoice();
+      const line = await composeLine({ candidate: { kind: pick.kind, topic: topic.label, content: pick.content },
+        recentlySaid: this.said, language: cfg.lang || 'en', codex: this.codex, local: this.local });
+      // Silence keeps the candidate; it may still speak later or decay away.
+      if (!line || epoch !== this.epoch || !this.enabled() || !this.canRun()) return false;
+      const inquiry = pick.source === 'inquiry' ? pick.data : null;
+      if (inquiry && this.journal.reserveQuestion && !this.journal.reserveQuestion(inquiry.inquiryId, inquiry.revision)) {
+        this.urge.drop(pick.topicId); return false;
+      }
+      const at = this.now();
+      const replyTo = hash(`${topic.key}:${at}`);
+      const voiceUntil = voice ? at + VOICE_WINDOW : 0;
+      if (await this.notify(line.text, { voiceUntil, replyTo }) === false) return false;
+      this.urge.spoke(topic.id);
+      this.store.raised(topic.id);
+      this.store.record('talk', { from: 'stella', topicId: topic.id, by: line.by });
+      this.lastRaised = { topicId: topic.id, replyTo, at };
+      this.lastExplanation = { at, replyTo, reason: `${REASON[pick.kind] || REASON[topic.kind] || 'I was thinking about'} ${topic.label}.` };
+      this.state.lastInquiry = inquiry ? { id: inquiry.inquiryId, subject: inquiry.subject, revision: inquiry.revision, at } : null;
+      if (pick.source === 'interest') this.interests?.discussed?.(pick.data.interestId);
+      this.said = [...this.said, line.text].slice(-12);
+      return true;
+    } catch {
+      return false;
+    } finally { this.busy = false; finish(); }
+  }
+
+  async respond(text, replyTo) {
+    const last = this.lastRaised;
+    if (!last || !this.enabled() || typeof text !== 'string') return null;
+    const latencyMs = this.now() - last.at;
+    const matches = typeof replyTo === 'string' && replyTo === last.replyTo;
+    if (!matches && latencyMs >= REPLY_WINDOW) { this.settleIgnored(); return null; }
+    this.lastRaised = null;
+    const topic = this.topicById(last.topicId);
+    if (!topic) return null;
+    const reaction = await classifyReaction({ text, latencyMs, embedFn: this.embedFn });
+    this.observe('talk', { from: 'owner', topicId: topic.id, topic: topic.label, reaction, latencyMs, words: words(text) });
+    const es = this.settings().lang === 'es';
+    if (reaction === 'engaged') this.store.adjust(topic.id, ENGAGED);
+    else if (reaction === 'short') this.store.adjust(topic.id, COOLED);
+    else if (reaction === 'later') {
+      this.urge.drop(topic.id); this.defer(BUSY_PAUSE);
+      return { handled: true, pursuitFeedback: true, text: es ? 'Claro. Lo dejamos para más tarde.' : 'Of course. Later, then.' };
+    } else if (reaction === 'dismissed') {
+      this.dismiss(topic);
+      return { handled: true, pursuitFeedback: true, text: es ? 'Entendido. No vuelvo a sacar ese tema.' : 'Got it. I won’t bring that up again.' };
+    }
+    return null;
+  }
+
+  dismiss(topic) {
+    this.store.suppress(topic.id, null);
+    this.urge.drop(topic.id);
+    for (const other of this.store.topics()) {
+      if (relatedness(topic, other) < NEAR_DUPLICATE) continue;
+      this.store.suppress(other.id, topic.id);
+      this.urge.drop(other.id);
+    }
+    const [source, id] = topic.key.split(':');
+    try {
+      if (source === 'interest' && topic.kind === 'interest') this.interests?.route(`/interests dismiss ${id}`, () => {});
+      if (source === 'inquiry') this.journal?.update(Number(id), 'dismissed');
+    } catch { /* the mind suppression already holds */ }
+  }
+
+  explain(text, replyTo) {
+    if (typeof text !== 'string' || !EXPLAIN.test(text.trim())) return null;
+    const last = this.lastExplanation;
+    if (!last || this.now() - last.at >= EXPLAIN_WINDOW || (replyTo && replyTo !== last.replyTo)) return null;
+    return { handled: true, pursuitFeedback: true, text: last.reason };
+  }
+
+  summary(es) {
+    const topics = this.store.topics().sort((a, b) => b.weight - a.weight).slice(0, 5);
+    return topics.length
+      ? topics.map(t => `#${t.id} ${t.label} (${t.kind}, ${t.weight.toFixed(2)})`).join('\n')
+      : es ? 'Nada en particular por ahora.' : 'Nothing in particular right now.';
+  }
+  known(es) {
+    const beliefs = this.store.beliefs();
+    return beliefs.length ? beliefs.map(b => `- ${b.text}`).join('\n')
+      : es ? 'Todavía no sé mucho de ti.' : 'I don’t know much about you yet.';
+  }
+
+  route(text) {
+    if (typeof text !== 'string') return null;
+    const input = text.trim();
+    const es = this.settings().lang === 'es';
+    if (ON_MIND.test(input)) return { handled: true, text: this.summary(es) };
+    if (ABOUT_ME.test(input)) return { handled: true, text: this.known(es) };
+    const match = /^\/mind(?:\s+(.*))?$/i.exec(input);
+    if (!match) return null;
+    const arg = (match[1] || '').trim();
+    if (!arg) return { handled: true, text: `Topics:\n${this.summary(false)}\n\nBeliefs:\n${this.known(false)}` };
+    if (/^suppressed$/i.test(arg)) {
+      const rows = this.store.topics({ includeSuppressed: true }).filter(t => t.suppressed);
+      return { handled: true, text: rows.length
+        ? rows.map(t => `#${t.id} ${t.label}${t.origin == null ? '' : ` (with #${t.origin})`}`).join('\n')
+        : 'No suppressed topics.' };
+    }
+    const restore = /^restore\s+#?(\d+)$/i.exec(arg);
+    if (restore) {
+      const id = Number(restore[1]);
+      const keys = this.store.topics({ includeSuppressed: true })
+        .filter(t => t.suppressed && (t.id === id || t.origin === id)).map(t => t.key);
+      if (!this.store.restore(id)) return { handled: true, text: `Topic #${id} is not suppressed.` };
+      for (const key of keys) this.fed.delete(key);
+      return { handled: true, text: `Topic #${id} restored.` };
+    }
+    if (/^reset$/i.test(arg)) {
+      this.store.clear(); this.urge.clear(); this.fed.clear();
+      this.lastRaised = null; this.lastExplanation = null; this.state.lastInquiry = null;
+      return { handled: true, text: 'Mind cleared.' };
+    }
+    return { handled: true, text: 'Use /mind, /mind suppressed, /mind restore <id>, or /mind reset.' };
+  }
+}
+
+module.exports = { Mind, BUSY_PAUSE };
