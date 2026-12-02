@@ -84,7 +84,7 @@ const behavior = {
     { id: 'evening', label: 'Evening recap card', control: 'switch', key: 'dailyRoutine', get: s => s.config.dailyRoutine !== false },
     { id: 'start-conversations', label: 'Start conversations', tip: 'A short opening when you seem free', control: 'switch', key: 'proactiveEnabled',
       get: s => s.config.proactiveEnabled !== false },
-    { id: 'companion', label: 'Companion check-ins', tip: 'Waits 5–15 minutes between chances; quiet when busy', control: 'switch', key: 'autonomyEnabled' },
+    { id: 'companion', label: 'Companion check-ins', tip: 'She speaks when something is on her mind; quiet when busy', control: 'switch', key: 'autonomyEnabled' },
     { id: 'see', label: 'She can see', tip: 'Read locally; only what a request needs is sent', control: 'toggles', toggles: [
       { label: 'App', key: 'privacy.contextForeground' }, { label: 'Titles', key: 'privacy.contextTitles' },
       { label: 'Processes', key: 'privacy.contextProcesses' }, { label: 'Activity', key: 'privacy.contextEvents' },
@@ -92,7 +92,7 @@ const behavior = {
       { label: 'Performance', key: 'privacy.contextPerformance' }] },
     { id: 'system', label: 'System tools', tip: 'Shell, file and web tools for your requests', control: 'switch', key: 'systemAccess' },
     { id: 'vision', label: 'Screen vision', tip: 'Screenshots for your requests; sent, never saved', control: 'switch', key: 'screenAwareness' },
-    { id: 'reflect', label: 'Reflect on open questions', tip: 'At most twice an hour; never starts actions', control: 'switch', key: 'cognitiveEnabled', deeper: 'initiative' },
+    { id: 'reflect', label: 'Project questions and interests', tip: 'Lets her keep open questions and interests; never starts actions', control: 'switch', key: 'cognitiveEnabled', deeper: 'initiative' },
     { id: 'routines', label: 'Named routines', tip: 'Teach steps once, ask by name', control: 'switch', key: 'routinesEnabled', deeper: 'initiative',
       get: s => s.config.routinesEnabled !== false, buttons: [{ label: 'Review', action: 'routines-open' }] },
     { id: 'curiosity', label: 'Learn from project evidence', control: 'switch', key: 'projectCuriosityEnabled', deeper: 'initiative',
@@ -100,7 +100,7 @@ const behavior = {
     { id: 'daily-review', label: 'Daily review', tip: 'A quiet summary after 6 pm', control: 'switch', key: 'dailyReviewEnabled', deeper: 'initiative',
       get: s => s.config.dailyReviewEnabled !== false, buttons: [{ label: 'Review', action: 'reviews-open' }] },
     { id: 'daily-recap', label: 'Offer the daily recap', control: 'switch', key: 'dailyReviewNotify', deeper: 'initiative' },
-    { id: 'interests', label: 'Ongoing interests', tip: 'She picks one creative interest a day', control: 'switch', key: 'interestsEnabled', deeper: 'initiative',
+    { id: 'interests', label: 'Ongoing interests', tip: 'Keeps the interests she already has', control: 'switch', key: 'interestsEnabled', deeper: 'initiative',
       buttons: [{ label: 'Review', action: 'interests-open' }] },
   ],
 };

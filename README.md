@@ -74,7 +74,7 @@ Stella appears in the lower-right part of your screen. Click her to talk. Right-
 | Her look, states and motion | [docs/STELLA.md](docs/STELLA.md) |
 | Voice, wake word and speech | [Compact voice](docs/COMPACT-VOICE.md) · [Wake word](docs/WAKE-WORD.md) · [Expressive voice](docs/EXPRESSIVE-VOICE.md) |
 | Desktop tasks and projects | [Agent presence](docs/AGENT-PRESENCE.md) · [Desktop tasks](docs/DESKTOP-TASKS.md) · [Project companion](docs/PROJECT-COMPANION.md) |
-| Memory and continuity | [Continuity](docs/COMPANION-CONTINUITY.md) · [Routines](docs/REUSABLE-ROUTINES.md) · [Interests](docs/COMPANION-INTERESTS.md) |
+| Memory and continuity | [Her mind](docs/MIND.md) · [Continuity](docs/COMPANION-CONTINUITY.md) · [Routines](docs/REUSABLE-ROUTINES.md) · [Interests](docs/COMPANION-INTERESTS.md) |
 | Building and contributing | [CONTRIBUTING.md](CONTRIBUTING.md) · [Development](docs/DEVELOPMENT.md) · [Releasing](docs/RELEASING.md) |
 
 ## What's next

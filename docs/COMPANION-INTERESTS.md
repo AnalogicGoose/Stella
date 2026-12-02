@@ -7,20 +7,25 @@ remain separate. Existing artwork, animation rig and voice services are preserve
 
 ## Ongoing interests
 
-During an eligible proactive conversation, the existing tool-free Codex adapter
-may choose/refine one interest: at most once per local day, with twenty-hour
-minimum spacing. Failures, restarts and clearing the list do not bypass the budget.
-There are at most three active interests. Each has a domain, focus, question,
+> **Update:** Stella's mind ([MIND.md](MIND.md)) replaced the timed check-ins and
+> the daily interest budget. Nothing creates new self-chosen interests any more.
+> Existing interests stay, can be reviewed and dismissed, and are offered to the
+> mind as one topic among many. Whether she brings one up is decided by the mind,
+> and a dismissal in plain words ("drop it", "forget that") also dismisses the
+> interest. The sections below describe the stored interests and drafts.
+
+Earlier versions let the tool-free Codex adapter choose or refine one interest per
+day. That generation step is gone. There are at most three active interests. Each has a domain, focus, question,
 rationale and state. A selected project name and up to two saved preferences
 can inspire a new idea. Preferences require Memory and recall. Project files,
 paths, screenshots, window titles and transcripts stay out of this model
 request. Stella is prompted to generalize the inspiration before saving. Output is schema-validated and stored
 in the existing curiosity SQLite database, not personal memory or user goals.
 
-Active interests enter bounded foreground context and rotate into proactive
-conversation. A delivered topic becomes `exploring`, with a mention count and a
-six-hour resurfacing cooldown. A mention is not user participation or completed
-work. Existing availability checks and the 5–15 minute conversation cadence apply.
+Active interests enter bounded foreground context and are fed to the mind as
+topics. A delivered topic becomes `exploring`, with a mention count. A mention is
+not user participation or completed work. The mind's availability checks and
+45-second guard apply; see [MIND.md](MIND.md) for how she decides to speak.
 
 ## Private creative drafts
 
@@ -32,8 +37,7 @@ on another day, even after a restart. A draft with an open follow-up gives Stell
 a curious tone and takes priority over unstarted ideas. A finished draft gives
 her a pleased tone and frees the next attempt for another interest. If she
 shares her work aloud, curiosity makes the delivery a little quicker and
-satisfaction makes it a little more relaxed. The same check-in schedule and
-availability rules apply. The drafts and next step are available in
+satisfaction makes it a little more relaxed. The mind's availability rules apply. The drafts and next step are available in
 `/interests show <id>`.
 
 Draft attempts use the existing tool-free Codex connection and have their own
@@ -45,12 +49,10 @@ part of Stella's SQLite journal. It stores generated text and has no desktop,
 web or user-file actions.
 
 **Control room → PC awareness → Chosen interests** offers review and disable.
-Automatic generation requires private reflection and companion conversations to
-be enabled. Local controls are `/interests list`, `show <id>`, `on|off`,
+Local controls are `/interests list`, `show <id>`, `on|off`,
 `pause|resume|dismiss|resolve <id>`, and `clear`. Pauses remove a topic from automatic
 context; dismissed/resolved domains cannot be revived by generation. Feedback
-persists until clear. Clear removes interests and their drafts while preserving
-the attempt budgets. Off suspends work and automatic sharing.
+persists until clear. Clear removes interests and their drafts. Off suspends automatic sharing.
 
 A clear “No thanks”, “Not interested”, or supported equivalent as the first
 response to a just-delivered interest pauses it locally. Bare “no” can answer a
@@ -64,8 +66,8 @@ time locally. Reply text is not saved. Persona
 instructions accept refusal without guilt, neediness or dependency. Chosen
 interests never authorize research, desktop input, purchases, posting or files.
 
-Implementation: `src/main/companion-interests.js`, integrated into the existing
-`proactive-conversation.js`, main-process context and settings paths.
+Implementation: `src/main/companion-interests.js`, fed to the mind in
+`src/main/mind.js`, plus the main-process context and settings paths.
 
 ## Timing and working together
 
