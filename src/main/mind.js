@@ -20,8 +20,8 @@ const SOURCE_VALUE = { interest: 0.4, inquiry: 0.6, project: 0.5 };
 // Thinker candidate kinds mapped onto stored topic kinds.
 const TOPIC_KIND = { question: 'question', share: 'share', want: 'want', offer: 'want', react: 'share' };
 const EXPLAIN = /^why did you (?:bring (?:that|this|it) up|say (?:that|this)|speak up)[.!?\s]*$/i;
-const ON_MIND = /^(?:what(?:'|’)?s on your mind|what are you thinking about|en qu[eé] (?:est[aá]s pensando|piensas)|qu[eé] tienes en (?:la )?mente)[?.!\s]*$/i;
-const ABOUT_ME = /^(?:what do you know about me|qu[eé] sabes (?:de|sobre) m[ií])[?.!\s]*$/i;
+const ON_MIND = /^[¿¡]?\s*(?:what(?:'|’)?s on your mind|what are you thinking about|en qu[eé] (?:est[aá]s pensando|piensas)|qu[eé] tienes en (?:la )?mente)[?.!\s]*$/i;
+const ABOUT_ME = /^[¿¡]?\s*(?:what do you know about me|qu[eé] sabes (?:de|sobre) m[ií])[?.!\s]*$/i;
 const REASON = {
   question: 'I had a question on my mind about', share: 'I wanted to share something about',
   want: 'I wanted to do something with you about', project: 'I was thinking about your project:',
@@ -164,7 +164,8 @@ class Mind {
     }
     for (const b of thought.beliefs) {
       this.store.belief({ text: b.text, data: null, confidence: b.confidence, source: b.source });
-      if (b.source === 'told') this.store.record('told', { text: b.text });
+      // belief() returns a forgotten belief's tombstone unchanged; only a live belief earns a told event.
+      if (b.source === 'told' && this.store.beliefs().some(x => x.text === b.text)) this.store.record('told', { text: b.text });
     }
   }
 

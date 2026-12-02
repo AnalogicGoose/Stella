@@ -194,3 +194,25 @@ test('route answers /mind, natural questions and /mind reset', async () => {
   assert.deepEqual(f.store.topics(), []);
   assert.deepEqual(f.urge.current(), []);
 });
+
+test('a forgotten told belief fed again records no new told event', async () => {
+  const f = fixture();
+  const belief = { text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' };
+  f.thoughts.push({ candidates: [], beliefs: [belief] });
+  await f.mind.run();
+  assert.equal(f.store.events({ kind: 'told' }).length, 1);
+  f.store.forgetBelief(f.store.beliefs()[0].id);
+  f.thoughts.push({ candidates: [], beliefs: [belief] });
+  await f.mind.run();
+  assert.equal(f.store.events({ kind: 'told' }).length, 1);
+  assert.deepEqual(f.store.beliefs(), []);
+});
+
+test('Spanish questions with an opening ¿ are answered', async () => {
+  const f = fixture({ cfg: { lang: 'es' } });
+  f.thoughts.push({ candidates: [share('lantern festival', 0.2)], beliefs: [{ text: 'Va al gimnasio los lunes.', confidence: 0.8, source: 'told' }] });
+  await f.mind.run();
+  assert.match(f.mind.route('¿Qué sabes de mí?').text, /gimnasio los lunes/);
+  assert.match(f.mind.route('¿En qué estás pensando?').text, /lantern festival/);
+  assert.match(f.mind.route('¿Qué tienes en mente?').text, /lantern festival/);
+});
