@@ -23,6 +23,8 @@ class SpeechOutput {
     this.grants = new Map(); // token -> { until, line }
     this.qwen = new QwenVoice({ root, notify, launch });
   }
+  // A line is being synthesized (Qwen streams while it plays); renderer playback itself is not visible here.
+  get busy() { return Boolean(this.job || this.qwen.current); }
   cancel(notify = true) {
     this.epoch++;
     this.job?.kill();

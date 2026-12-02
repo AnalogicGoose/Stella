@@ -11,6 +11,36 @@ const COOLDOWN_MS = 30 * 60_000;
 const MAX_QUESTIONS = 100;
 const VALID_APP = /^[\p{L}\p{N} ._+()-]{1,80}$/u;
 
+// Shape of a private reflection recorded against an open question.
+const REFLECTION_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['question', 'hypothesis', 'counterpoint', 'next_step', 'confidence', 'priority'],
+  properties: {
+    question: { type: 'string', maxLength: 220 },
+    hypothesis: { type: 'string', maxLength: 320 },
+    counterpoint: { type: 'string', maxLength: 320 },
+    next_step: { type: 'string', enum: ['wait', 'ask_later', 'dismiss'] },
+    confidence: { type: 'number', minimum: 0, maximum: 1 },
+    priority: { type: 'number', minimum: 0, maximum: 1 },
+  },
+};
+
+function validateReflection(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid reflection');
+  const names = Object.keys(REFLECTION_SCHEMA.properties);
+  if (Object.keys(value).length !== names.length || names.some(key => !Object.hasOwn(value, key))) throw Error('Invalid reflection fields');
+  for (const key of ['question', 'hypothesis', 'counterpoint']) {
+    const str = value[key];
+    if (typeof str !== 'string' || !str.trim() || str.length > REFLECTION_SCHEMA.properties[key].maxLength ||
+      /[\x00-\x1f\x7f]/.test(str)) throw Error('Invalid reflection text');
+  }
+  if (!['wait', 'ask_later', 'dismiss'].includes(value.next_step)) throw Error('Invalid next step');
+  for (const key of ['confidence', 'priority']) {
+    if (typeof value[key] !== 'number' || !Number.isFinite(value[key]) || value[key] < 0 || value[key] > 1) throw Error('Invalid reflection score');
+  }
+  return Object.fromEntries(names.map(key => [key, typeof value[key] === 'string' ? value[key].trim() : value[key]]));
+}
+
 class CognitiveFoundation {
   constructor({ file = ':memory:', settings = () => ({}), context, now = Date.now } = {}) {
     if (!context || typeof context.snapshot !== 'function') throw Error('Context service required.');
@@ -130,7 +160,6 @@ class CognitiveFoundation {
   recordReflection(id, reflection, revision) {
     if (!this.allowed() || this.closed) return false;
     // Validate at the trust boundary even if a caller has already validated.
-    const { validateReflection } = require('./cognitive-reflection');
     const value = validateReflection(reflection);
     const now = this.now();
     const row = this.db.prepare("SELECT * FROM curiosity_questions WHERE id=? AND status='open'").get(id);
@@ -261,4 +290,4 @@ class CognitiveFoundation {
   }
 }
 
-module.exports = { CognitiveFoundation };
+module.exports = { CognitiveFoundation, REFLECTION_SCHEMA, validateReflection };

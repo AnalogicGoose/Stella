@@ -61,7 +61,6 @@ if (personalContextSmoke) {
   };
 }
 let cognitiveProbe, proactiveProbe, reflectionProbe, actionsProbe, interestsProbe, groundedProbe, cognitiveSchemaSeen = false, foregroundContext, foregroundWorkspace;
-const initiativeSmoke = process.argv.includes('--initiative-only');
 const dependableActionsSmoke = process.argv.includes('--dependable-actions-only');
 const dependableCalls = [];
 if (dependableActionsSmoke) {
@@ -80,14 +79,6 @@ if (dependableActionsSmoke) {
     this.desktop.openUrl = async url => { dependableCalls.push(['open song', url]); return { browser: 'Firefox' }; };
     this.observe = async ({ title, artist }) => { dependableCalls.push(['verify song', title, artist]); return true; };
     return play.call(this, request, signal);
-  };
-}
-if (initiativeSmoke) {
-  require('../src/main/ollama-runtime').executable = () => null;
-  const module = require('../src/main/proactive-conversation');
-  const Original = module.ProactiveConversation;
-  module.ProactiveConversation = class extends Original {
-    constructor(options) { super(options); proactiveProbe = this; }
   };
 }
 if (process.argv.includes('--cognitive-only')) {
@@ -322,37 +313,6 @@ app.whenReady().then(async () => {
         ['open song', 'https://music.youtube.com/watch?v=abcdefghijk&autoplay=1'], ['verify song', 'One More Time', 'Daft Punk'],
       ]);
       console.log('PASS: normal typed and voice request routing uses one direct action and one verification for a song and a workspace.');
-      clearTimeout(limit); app.exit(0); return;
-    }
-    if (initiativeSmoke) {
-      await js('host.setConfig({autonomyEnabled:true,proactiveEnabled:true,proactiveVoice:false,interestsEnabled:false,privacy:{contextEvents:false,memoryEnabled:false}})');
-      const route = text => js(`host.personalRoute(${JSON.stringify(text)}, Date.now(), [], false, null, 'quiet-trial-smoke')`);
-      const engine = proactiveProbe, trial = engine.trial;
-      let now = Date.now(), notifications = 0;
-      engine.now = trial.now = () => now;
-      engine.random = () => 0;
-      engine.canRun = () => true;
-      engine.models = async () => [engine.model];
-      engine.infer = async () => JSON.stringify({ speak: true, message: 'Would you design a miniature windmill?' });
-      engine.notify = () => { notifications++; return true; };
-      assert.match((await route('Start a quiet trial.')).text, /started for 24 hours/i);
-      now += 5 * 60_000;
-      assert.equal(await engine.run(), false);
-      const report = await route('Show me the quiet trial.');
-      assert.match(report.text, /1 proposed[\s\S]+1 model calls[\s\S]+miniature windmill/);
-      assert.equal(notifications, 0);
-      assert.match((await route(`/companion trial rate ${trial.decisions()[0].id} bad-timing`)).text, /Feedback saved/);
-      assert.equal(trial.extraDelay(), 5 * 60_000);
-      now = trial.status().endsAt;
-      assert.equal(await engine.run(), false);
-      assert.match((await route('Show me the quiet trial.')).text, /Ready for review/);
-      assert.equal(notifications, 0);
-      assert.match((await route('Resume check-ins.')).text, /normal settings/);
-      now += 10 * 60_000;
-      assert.equal(await engine.run(), true);
-      assert.equal(notifications, 1);
-      assert.match((await route('Why did you bring that up?')).text, /conversation starter/);
-      console.log('PASS: quiet proposal, review, feedback, explicit live resume and check-in explanation through the app.');
       clearTimeout(limit); app.exit(0); return;
     }
     if (personalContextSmoke) {

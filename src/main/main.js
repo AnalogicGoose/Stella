@@ -36,9 +36,13 @@ const { WalkthroughController } = require('./walkthrough-controller');
 const { ExclusiveFullscreenGate, exclusiveFullscreen } = require('./exclusive-fullscreen');
 const { CognitiveFoundation } = require('./cognitive-foundation');
 const { GroundedCuriosity } = require('./grounded-curiosity');
-const { ReflectionEngine } = require('./cognitive-reflection');
-const { ProactiveConversation, BUSY_PAUSE } = require('./proactive-conversation');
-const { InitiativeTrial } = require('./initiative-trial');
+const { Mind, BUSY_PAUSE } = require('./mind');
+const { MindStore } = require('./mind-store');
+const { Thinker } = require('./mind-thinker');
+const { Urge } = require('./mind-urge');
+const { activityCategory } = require('./mind-activity');
+const ollama = require('./ollama');
+const ollamaRuntime = require('./ollama-runtime');
 const { CompanionInterests } = require('./companion-interests');
 const { InterestCollaboration } = require('./interest-collaboration');
 const { CompanionGoals } = require('./companion-goals');
@@ -73,7 +77,7 @@ const { routeReminderCommand } = require('./reminder-commands');
 const { reminderRows, moveReminder } = require('./reminder-settings');
 // Reminders (reminder-controller.js): created after app ready; card actions and voice replies go through `reminders`.
 let reminderStore = null, reminderScheduler = null, reminders = null;
-let memoryStore, recentChatStore, goalStore, autonomy, reflection, curiosity, interests;
+let memoryStore, recentChatStore, goalStore, mindStore, autonomy, curiosity, interests;
 let sessionAvailable = true;
 let checkInDeadline = 0;
 let projectRouting = false;
@@ -197,10 +201,10 @@ async function closeRequestedApp({ name, force }, check) {
   return { ...result, completed: !result.error && result.running === false, app: matches[0].label || matches[0].name };
 }
 const foreground = new ForegroundPriority(() => ({
-  get busy() { return agent.busy || Boolean(autonomy?.busy) || Boolean(reflection?.busy); },
+  get busy() { return agent.busy || Boolean(autonomy?.busy); },
   get reason() { return agent.busy ? agent.reason : 'autonomous'; },
-  get done() { return Promise.allSettled([agent.done, autonomy?.done, reflection?.done]); },
-  cancel() { agent.cancel(); autonomy?.cancel(); reflection?.cancel(); },
+  get done() { return Promise.allSettled([agent.done, autonomy?.done]); },
+  cancel() { agent.cancel(); autonomy?.cancel(); },
 }));
 // Legacy structured decision services use the same Codex transport, never Ollama.
 // agentConfig: a voice session lifts Gaming mode, so a voice-started walkthrough can still re-plan (spec §8, decision 2).
@@ -411,7 +415,7 @@ const brain = new CodexBrain({ settings: agentConfig, recentConversation, activi
     const saved = goals().projects.recordVerification(receipt);
     if (saved) {
       projectFeedbackAnchor = { scope: goals().projects.scope(), at: Date.now() };
-      groundedCuriosity.sync(); reflection.schedule();
+      groundedCuriosity.sync();
     }
     return saved;
   },
@@ -449,7 +453,6 @@ const inferCognitive = async (request, signal) => {
 };
 curiosity = new CognitiveFoundation({ file: path.join(app.getPath('userData'), 'curiosity.sqlite'),
   settings: () => config.load(), context: pcContext });
-const initiativeTrial = new InitiativeTrial(curiosity.db);
 interests = new CompanionInterests({ db: curiosity.db, settings: () => config.load() });
 const interestCollaboration = new InterestCollaboration({ interests, infer: inferCognitive, settings: rendererConfig });
 const groundedCuriosity = new GroundedCuriosity({ journal: curiosity, goals, settings: () => config.load() });
@@ -461,39 +464,43 @@ function checkInBlock() {
   if (voiceSession || (speech.current && speech.current.mode !== 'wake') || presentation.chatOpen) {
     return 'A voice or text conversation was active.';
   }
-  if (!cognitiveIdle() || reflection.busy || presentation.canSpeak === false) return 'Stella was busy.';
+  if (!cognitiveIdle() || presentation.canSpeak === false) return 'Stella was busy.';
   if (!overlay || overlay.isDestroyed() || !overlay.isVisible()) return 'The overlay was unavailable.';
   if (powerMonitor.getSystemIdleTime() >= 300) return 'The PC was idle.';
   return '';
 }
-reflection = new ReflectionEngine({ journal: curiosity, settings: () => config.load(),
-  model: 'codex', models: decisionModels, infer: inferCognitive,
-  canRun: () => cognitiveIdle() && !autonomy?.busy && sessionAvailable && !voiceSession &&
-    (!speech.current || speech.current.mode === 'wake') && !fullscreenState.active });
-autonomy = new ProactiveConversation({ settings: rendererConfig, journal: curiosity,
-  interests, trial: initiativeTrial, canBringUp, quietTopics: () => quietTopics().slice(0, 12).map(row => row.topic),
-  model: 'codex', models: decisionModels, infer: inferCognitive,
-  observe: () => pcContext.snapshot('companion-conversation', ['contextForeground']),
+// Stella's mind: private thinking runs on the local model only; spoken lines try Codex first, then the local model.
+const MIND_MODEL = 'qwen3.5:9b';
+const mindChat = (request, signal) =>
+  ollama.chat({ model: MIND_MODEL, messages: request.messages, schema: request.schema }, () => {}, signal);
+// Ollama is started lazily the first time the model is missing, at most once per 10 minutes; never at launch.
+let ollamaStartAt = 0;
+const mindReady = async () => {
+  if ((await ollama.models().catch(() => [])).includes(MIND_MODEL)) return true;
+  if (Date.now() - ollamaStartAt >= 10 * 60_000) { ollamaStartAt = Date.now(); ollamaRuntime.start().catch(() => {}); }
+  return false;
+};
+mindStore = new MindStore({ file: path.join(app.getPath('userData'), 'mind.sqlite') });
+autonomy = new Mind({ store: mindStore, urge: new Urge(), settings: rendererConfig, journal: curiosity, interests,
+  thinker: new Thinker({ store: mindStore, chat: mindChat, ready: mindReady,
+    // Wake-word listening is passive; any other speech session, a spoken line or a check-in reply window pauses thinking.
+    paused: () => Boolean(speech.current && speech.current.mode !== 'wake') || tts.busy || checkInDeadline > Date.now()
+      || fullscreenState.active || config.load().gamingMode === true }),
+  continuity: () => permissions(config.load().privacy).memoryEnabled ? goals().continuity.context() : null,
+  // Gaming mode blocks speech but not learning (Mind.enabled ignores it).
+  canRun: () => !checkInBlock() && !config.load().gamingMode,
+  blockedReason: () => config.load().gamingMode ? 'Gaming mode was on.' : checkInBlock(),
+  canBringUp, codex: inferCognitive, local: mindChat,
   warmVoice: () => tts.warm(),
-  memories: () => memory().list(10),
-  sharedContext: () => {
-    const p = permissions(config.load().privacy);
-    const project = goals().projects.selected();
-    const preferences = p.memoryEnabled && p.memoryRecall ? memory().list(20)
-      .filter(row => canBringUp(row.text) && /^(?:I (?:like|love|enjoy|prefer) |me gusta[n]? |prefiero )/i.test(row.text) &&
-        !/\b(password|token|address|medical|health|bank|salary|contraseña|salud|banco)\b/i.test(row.text))
-      .slice(0, 2).map(row => row.text.slice(0, 140)) : [];
-    const name = project && project.name !== project.root ? project.name.slice(0, 100) : '';
-    return name || preferences.length ? { project: name, preferences } : null;
-  },
-  canRun: () => !checkInBlock(), blockedReason: checkInBlock,
-  notify: (text, { voiceUntil, mood, replyTo, canBuild } = {}) => {
+  notify: (text, { voiceUntil, replyTo } = {}) => {
     if (!overlay || overlay.isDestroyed() || presentation.chatOpen || fullscreenState.active) return false;
     brain.history = [...brain.history, { role: 'assistant', content: text }].slice(-24);
     checkInDeadline = voiceUntil || 0;
-    overlay.webContents.send('companion:conversation', { text, voiceUntil, mood, replyTo, canBuild }); return true;
+    overlay.webContents.send('companion:conversation', { text, voiceUntil, replyTo }); return true;
   },
 });
+// Deleting all personal memories also clears the mind: stored events, topics and beliefs, and what it held in memory.
+function clearMind() { mindStore.clear(); autonomy.route('/mind reset'); }
 const PORT = Number(process.env.STELLA_PORT) || 47823;
 const SOUND_EXT = /\.(mp3|wav|ogg|m4a)$/i;
 
@@ -815,9 +822,7 @@ async function setGamingMode(on) {
 function watchWindows() {
   if (windowWatch || config.load().gamingMode || !config.load().windowTracking) return;
   windowWatch = startWindowWatch({ overlay, onUpdate: (data) => {
-    if (lastWindows && lastWindows.fg !== data.fg) curiosity.foregroundChanged().then(question => {
-      if (question) reflection.schedule();
-    }).catch(() => {});
+    if (lastWindows && lastWindows.fg !== data.fg) curiosity.foregroundChanged().catch(() => {});
     lastWindows = data;
     overlay?.webContents.send('windows:update', data);
   } });
@@ -917,11 +922,9 @@ function updateConfig(patch) {
   const backendChanged = ['preferredBrowser', 'crunchyrollProfile', 'codexModel', 'codexExecutable', 'codexEffort'].some(changes);
   if (['routinesEnabled', 'projectCuriosityEnabled', 'dailyReviewEnabled', 'dailyReviewNotify', 'proactiveEnabled', 'proactiveVoice', 'cognitiveEnabled', 'interestsEnabled', 'visible', 'lang'].some(changes)) {
     if (typeof autonomy !== 'undefined') autonomy?.touch();
-    if (typeof reflection !== 'undefined') reflection?.cancel();
   }
   if (policyChanged || backendChanged) {
     if (typeof autonomy !== 'undefined') autonomy?.touch();
-    if (typeof reflection !== 'undefined') reflection?.cancel();
     settingsRequests.cancel(); agent.cancel(); requests.cancel();
     brain.cancel(); decisionBrain.cancel();
   }
@@ -961,7 +964,6 @@ function updateConfig(patch) {
 
 function settingsState() {
   return { config: { ...rendererConfig(), privacy: permissions(config.load().privacy) },
-    initiative: initiativeTrial.status(),
     runtime: runtime(), integration: codexEvents.snapshot(),
     project: goals().projects.selected(),
     reminders: (() => { try { return reminderRows(reminderStore, resolveLang(config.load().lang)); } catch { return []; } })(),
@@ -975,60 +977,6 @@ function rebuildTray() {
 }
 
 function openSettings() { settingsRoom?.open(); }
-
-function startInitiativeTrial() {
-  if (!initiativeTrial.start()) return 'There is already a quiet trial to review.';
-  autonomy.touch();
-  if (speech.current?.checkIn || checkInDeadline > Date.now()) {
-    if (speech.current?.checkIn) { speech.cancel(); endVoiceSession(); }
-    checkInDeadline = 0; tts.cancel();
-  }
-  settingsRoom?.update();
-  return 'Quiet trial started for 24 hours. Check-ins stay quiet until you choose to resume them.';
-}
-
-function initiativeCommand(text) {
-  const input = text.trim().replace(/[.!?]+$/, '');
-  const match = /^\/companion trial(?:\s+(.*))?$/i.exec(input);
-  const report = /^(?:show (?:me )?|review )?(?:the |my )?quiet trial(?: report)?$/i.test(input);
-  const natural = /^start (?:the |a )?quiet trial$/i.test(input) ? 'start'
-    : /^end (?:the )?quiet trial$/i.test(input) ? 'end' : /^resume (?:my |your )?check-ins$/i.test(input) ? 'resume' : null;
-  if (!match && !report && !natural) return null;
-  const action = (match?.[1] || natural || 'report').trim().toLowerCase();
-  const response = text => ({ handled: true, text });
-  if (action === 'start') return response(startInitiativeTrial());
-  if (action === 'end') {
-    if (!initiativeTrial.end()) return response('There is no quiet trial collecting decisions.');
-    autonomy.touch(); settingsRoom?.update();
-    return response('The trial is ready to review. Check-ins are still quiet.');
-  }
-  if (action === 'resume') {
-    if (!initiativeTrial.resume()) return response('Check-ins are already following your normal settings.');
-    autonomy.touch(); settingsRoom?.update();
-    return response('Check-ins are following your normal settings again.');
-  }
-  const rating = /^rate\s+#?(\d+)\s+(welcome|bad-timing|repetitive)$/.exec(action);
-  if (rating) return response(initiativeTrial.rate(Number(rating[1]), rating[2])
-    ? 'Feedback saved.' : 'I couldn’t find a rateable check-in with that number.');
-  const page = /^report(?:\s+before\s+#?(\d+))?$/.exec(action);
-  if (!page) return response('Use /companion trial report, start, end, resume, or rate <number> <welcome|bad-timing|repetitive>.');
-  const { startedAt, phase, endsAt } = initiativeTrial.status();
-  if (startedAt === null) return response('No quiet trial yet. Use /companion trial start.');
-  const summary = initiativeTrial.summary();
-  const rows = initiativeTrial.decisions(page[1] ? Number(page[1]) : undefined);
-  const counts = summary.map(row => `${row.count} ${row.outcome}`).join(', ');
-  const calls = summary.reduce((total, row) => total + row.calls, 0);
-  const latency = calls ? Math.round(summary.reduce((total, row) => total + (row.average_latency || 0) * row.calls, 0) / calls) : 0;
-  const status = phase === 'running' ? `Collecting until ${new Date(endsAt).toLocaleString()}.`
-    : phase === 'review' ? 'Ready for review. Check-ins are quiet.' : 'Check-ins have resumed.';
-  return response([
-    status, counts ? `${counts}. ${calls} model calls${calls ? `, about ${(latency / 1000).toFixed(1)} seconds per evaluated opportunity` : ''}.`
-      : 'No check-in opportunities recorded yet.',
-    ...rows.map(row => `#${row.id} · ${new Date(row.at).toLocaleString()} · ${row.outcome}${row.feedback ? ` · ${row.feedback}` : ''}\n${row.message ? `“${row.message}”\n` : ''}${row.reason}`),
-    ...(rows.length ? ['Rate an entry with /companion trial rate <number> welcome, bad-timing, or repetitive.'] : []),
-    ...(rows.length === 8 ? [`Older entries: /companion trial report before ${rows.at(-1).id}`] : []),
-  ].join('\n\n'));
-}
 
 async function projectCommand(text) {
   if (projectRouting || brain.busy || actions.busy || chats.size)
@@ -1071,6 +1019,7 @@ async function settingsAction(name, value) {
     case 'memory-export': return (await personal.route('/memory export')).text;
     case 'memory-delete': {
       autonomy.touch(); const result = await personal.route('/memory delete-all');
+      if (result.text === 'All personal memories deleted.') clearMind();
       brain.reset({ keepRecent: result.text !== 'All personal memories deleted.' }); return result.text;
     }
     case 'remember-chat': {
@@ -1091,9 +1040,6 @@ async function settingsAction(name, value) {
     case 'reviews-open': if (config.load().gamingMode) throw Error('Resume Stella before reviewing your day.'); sendCommand('reviews'); break;
     case 'curiosity-open': if (config.load().gamingMode) throw Error('Resume Stella before reviewing questions.'); sendCommand('curiosity'); break;
     case 'routines-open': if (config.load().gamingMode) throw Error('Resume Stella before reviewing routines.'); sendCommand('routines'); break;
-    case 'initiative-start': return startInitiativeTrial();
-    case 'initiative-open': if (config.load().gamingMode) throw Error('Resume Stella before reviewing check-ins.'); sendCommand('initiative'); break;
-    case 'initiative-resume': return initiativeCommand('/companion trial resume').text;
     case 'project-choose': return (await foreground.run(() => projectCommand('/project choose'))).text;
     case 'project-off': return (await foreground.run(() => projectCommand('/project off'))).text;
     case 'refresh': return runtime().currentSource ? 'Current local source is loaded.' : 'Local changes found. Restart Stella to load them.';
@@ -1192,12 +1138,12 @@ function registerIpc() {
       if (walkReply) return walkReply;
       // A new request leaves an explanation drawing up (asking about it must not erase it); see GuideSession's lifetime.
       if (projectRouting) return { handled: true, text: 'Finish choosing your project before sending a request.' };
-      const trialReply = initiativeCommand(text);
-      if (trialReply) return trialReply;
       const explanation = autonomy.explain(text, replyTo);
       if (explanation) return explanation;
       const inquiryAnchor = autonomy.state.lastInquiry;
-      const interestReply = autonomy.respond(text, commandsOnly ? undefined : replyTo);
+      const interestReply = await autonomy.respond(text, commandsOnly ? undefined : replyTo);
+      // What the owner says feeds the local thinker; slash commands are not conversation.
+      if (!interestReply && !/^\//.test(text.trim())) autonomy.hear(text);
       autonomy.touch();
       if (interestReply?.pursuitFeedback) { brain.reset({ keepRecent: true }); return interestReply; }
       const topicPreference = await routeTopicPreference(text);
@@ -1220,6 +1166,8 @@ function registerIpc() {
       const feedback = groundedCuriosity.recordFeedback(text, { anchored });
       if (['unhelpful', 'repetitive'].includes(feedback)) autonomy.defer(60);
       if (interestReply) { brain.reset({ keepRecent: true }); return interestReply; }
+      const mindCommand = autonomy.route(text);
+      if (mindCommand) return mindCommand;
       const interestCommand = interests.route(text, updateConfig);
       if (interestCommand) { brain.reset({ keepRecent: !/^\/interests\s+clear$/i.test(text.trim()) }); return interestCommand; }
       if (/^\/project(?:\s|$)/i.test(text.trim())) {
@@ -1240,12 +1188,12 @@ function registerIpc() {
       const curiosityCommand = /^\/curiosity(?:\s+(.*))?$/i.exec(text.trim());
       if (curiosityCommand) {
         const arg = (curiosityCommand[1] || 'status').trim().toLowerCase();
-        if (arg === 'status') return { handled: true, text: JSON.stringify({ ...curiosity.status(), reflection: reflection.status() }, null, 2) };
+        if (arg === 'status') return { handled: true, text: JSON.stringify(curiosity.status(), null, 2) };
         if (arg === 'list') return { handled: true, text: JSON.stringify(curiosity.list(), null, 2) };
         const history = /^history (\d+)$/.exec(arg);
         if (history) return { handled: true, text: JSON.stringify(curiosity.reviewContext(Number(history[1])), null, 2) };
         if (arg === 'on' || arg === 'off') { updateConfig({ cognitiveEnabled: arg === 'on' }); return { handled: true, text: 'Curiosity ' + arg }; }
-        if (arg === 'clear') { reflection.cancel(); curiosity.clear(); return { handled: true, text: 'Curiosity journal cleared.' }; }
+        if (arg === 'clear') { curiosity.clear(); return { handled: true, text: 'Curiosity journal cleared.' }; }
         const decision = /^(resolve|dismiss)\s+(\d+)$/.exec(arg);
         if (decision) return { handled: true, text: curiosity.update(Number(decision[2]), decision[1] === 'resolve' ? 'resolved' : 'dismissed') ? 'Question updated.' : 'Open question not found.' };
         return { handled: true, text: 'Use /curiosity status, list, history <id>, on|off, resolve <id>, dismiss <id>, or clear.' };
@@ -1263,6 +1211,7 @@ function registerIpc() {
       if (/^\/(?:memory|privacy|context)(?:\s|$)/i.test(text.trim())
           || (simpleMemory && (commandsOnly === true || /^(?:forget\s+#?\d+\s*[.!]?$|edit memory\s+#?\d+\s*:|recall\s+)/i.test(text.trim())))) {
         const local = await personal.route(text);
+        if (local.text === 'All personal memories deleted.') clearMind();
         if (local.handled) brain.reset({ keepRecent: !/^(?:All personal memories deleted\.|Forgot memory #|Updated memory #)/.test(local.text) });
         return local;
       }
@@ -1525,7 +1474,7 @@ function main() {
       onIntegrationStatus: async ({ verifyContext } = {}) => {
         const status = { ...codexEvents.snapshot(), runtime: runtime(), gamingMode: config.load().gamingMode,
           visible: Boolean(overlay?.isVisible()), rendererReady: Boolean(overlay && !overlay.webContents.isLoading()),
-          companion: autonomy.status(), cognition: { ...curiosity.status(), reflection: reflection.status() } };
+          companion: autonomy.status(), cognition: curiosity.status() };
         if (verifyContext) {
           // Fixed read-only diagnostic phrase. Never accept commands or prompt text
           // through the HTTP status endpoint, and never return app/window names.
@@ -1557,15 +1506,17 @@ function main() {
       fs.writeFileSync(target, JSON.stringify({ port: PORT, token: integrationToken }), { mode: 0o600 });
     });
     globalShortcut.register('Control+Alt+C', () => toggleVisible());
-    reflection.schedule();
-    const reflectionTimer = setInterval(() => {
+    const curiosityTimer = setInterval(() => {
       try { groundedCuriosity.sync(); } catch { /* Saved evidence remains optional. */ }
-      reflection.schedule();
     }, 60000);
-    reflectionTimer.unref(); app.once('before-quit', () => clearInterval(reflectionTimer));
+    curiosityTimer.unref(); app.once('before-quit', () => clearInterval(curiosityTimer));
+    // The mind keeps 120 days of events: pruned at startup and daily.
+    const pruneMind = () => { try { mindStore.prune(); } catch { console.error('[stella] Mind storage unavailable.'); } };
+    pruneMind();
+    const mindPruneTimer = setInterval(pruneMind, 24 * 3600000); mindPruneTimer.unref();
     for (const event of ['suspend', 'resume', 'lock-screen', 'unlock-screen']) powerMonitor.on(event, () => {
       sessionAvailable = event === 'resume' || event === 'unlock-screen';
-      autonomy.observeIdle(null); autonomy.touch(); reflection.cancel();
+      autonomy.observeIdle(null); autonomy.touch(); autonomy.observe('presence', { state: event });
       if (!sessionAvailable) {
         walkthroughs.stop(); guide.clear('locked');
         brain.dropWarmClient();
@@ -1576,14 +1527,27 @@ function main() {
       } else { reminderScheduler?.resume(); reminders?.redeliver(); } // held while locked: shown now, missed ones once
       syncCommands();
     });
+    // Activity reaches the mind only as an app and a coarse category, and only when the category changes.
+    let lastActivityCategory = null;
+    const observeActivity = async () => {
+      const p = permissions(config.load().privacy);
+      if (!p.contextForeground || !autonomy.enabled()) return;
+      const foregroundApp = (await pcContext.snapshot('companion-conversation', ['contextForeground'])).foreground;
+      if (typeof foregroundApp?.app !== 'string') return;
+      // The title only shapes the category, and only with Titles allowed; it is never passed on.
+      const category = activityCategory(foregroundApp.app, p.contextTitles ? foregroundApp.title : '');
+      if (category === lastActivityCategory) return;
+      if (autonomy.observe('activity', { app: foregroundApp.app, category })) lastActivityCategory = category;
+    };
     const presenceTimer = setInterval(() => {
       const cfg = config.load();
-      autonomy.observeIdle(sessionAvailable && cfg.proactiveVoice && permissions(cfg.privacy).contextEvents
+      autonomy.observeIdle(sessionAvailable && permissions(cfg.privacy).contextEvents
         ? powerMonitor.getSystemIdleTime() : null);
+      observeActivity().catch(() => {});
       try {
         groundedCuriosity.sync();
         const offered = goals().reviews.tick({
-          available: initiativeTrial.status().phase === 'live' && autonomy.enabled() && !autonomy.busy && autonomy.canRun(),
+          available: autonomy.enabled() && !autonomy.busy && autonomy.canRun(),
           notify: text => {
             if (!sessionAvailable || !overlay || overlay.isDestroyed() || !autonomy.canRun()) return false;
             brain.history = [...brain.history, { role: 'assistant', content: text }].slice(-24);
@@ -1602,13 +1566,13 @@ function main() {
     screen.on('display-removed', () => { fitOverlay(); rebuildTray(); });
   });
 
-  app.on('before-quit', () => { autonomy.close(); reflection.close(); cognitiveBrain.cancel(); brain.cancel(); decisionBrain.cancel(); speech.cancel(true); tts.close(); agent.cancel(); requests.cancel(); memoryRequests.cancel(); for (const { abort } of chats.values()) abort.abort(); });
+  app.on('before-quit', () => { autonomy.close(); cognitiveBrain.cancel(); brain.cancel(); decisionBrain.cancel(); speech.cancel(true); tts.close(); agent.cancel(); requests.cancel(); memoryRequests.cancel(); for (const { abort } of chats.values()) abort.abort(); });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
     windowWatch?.stop();
     fullscreenWatch?.stop();
     clearTimeout(fullscreenHideTimer);
-    memoryStore?.close(); recentChatStore?.close(); goalStore?.close(); curiosity?.close();
+    memoryStore?.close(); recentChatStore?.close(); goalStore?.close(); curiosity?.close(); mindStore?.close();
     reminderScheduler?.stop(); reminderStore?.close();
   });
   app.on('window-all-closed', (e) => e.preventDefault());

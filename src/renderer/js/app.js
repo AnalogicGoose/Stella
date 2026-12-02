@@ -483,11 +483,6 @@ async function boot() {
         await chat.start(true);
         await chat.send('/review today');
         break;
-      case 'initiative':
-        talkMenu.hide({ keepFocus: true });
-        await chat.start(true);
-        await chat.send('/companion trial report');
-        break;
       case 'curiosity':
         talkMenu.hide({ keepFocus: true });
         await chat.start(true);

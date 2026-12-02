@@ -7,8 +7,6 @@ const path = require('node:path');
 const { CompanionGoals } = require('../src/main/companion-goals');
 const { CognitiveFoundation } = require('../src/main/cognitive-foundation');
 const { GroundedCuriosity, feedbackCode } = require('../src/main/grounded-curiosity');
-const { ReflectionEngine } = require('../src/main/cognitive-reflection');
-const { ProactiveConversation } = require('../src/main/proactive-conversation');
 const { CodexTools } = require('../src/main/codex-tools');
 const HOUR = 3600000;
 const reflection = { question: 'Would a specific check result help clarify the next step?', hypothesis: 'A missing detail may explain the observed result.',
@@ -145,52 +143,6 @@ test('fresh failures preserve the per-topic day cooldown and multiple questions 
   f.advance(HOUR); assert.deepEqual(f.journal.conversationCandidates(), []);
 });
 
-test('late private inference cannot write after permission revocation, recovery, source correction or a project switch', async t => {
-  for (const change of ['permission', 'success', 'project']) {
-    const f = fixture(t); f.check(1); f.check(1); f.sync();
-    let finish, input;
-    const engine = new ReflectionEngine({ journal: f.journal, settings: f.settings, now: f.now,
-      models: async () => ['qwen3.5:9b'], infer: request => { input = request; return new Promise(resolve => { finish = resolve; }); } });
-    t.after(() => engine.close());
-    const work = engine.run(); await new Promise(resolve => setImmediate(resolve));
-    assert.equal(JSON.parse(input.messages[1].content).observation.kind, 'project-check');
-    if (change === 'permission') f.cfg({ privacy: { memoryEnabled: false } });
-    if (change === 'success') f.check(0);
-    if (change === 'project') f.goals.projects.select(f.b);
-    finish(JSON.stringify(reflection)); assert.equal(await work, false);
-    assert.equal(f.journal.db.prepare('SELECT count(*) AS n FROM curiosity_reviews').get().n, 0);
-  }
-});
-
-test('proactive delivery revalidates evidence, reserves once and anchors opt-out to the delivered question', async t => {
-  const f = fixture(t); f.cfg({ privacy: { memoryEnabled: true, contextForeground: false, contextEvents: false } });
-  f.check(1); f.check(1); let row = f.sync()[0]; f.reflect(row);
-  const heard = [], engine = new ProactiveConversation({ journal: f.journal, settings: f.settings, now: f.now, random: () => 0,
-    observe: async () => { throw Error('no observation'); }, memories: () => [], models: async () => ['qwen3.5:9b'],
-    infer: async request => { const data = JSON.parse(request.messages[1].content); assert.equal(data.selected.evidence.records.length, 2);
-      return JSON.stringify({ speak: true, message: 'The check exited nonzero twice. Would comparing the results help?' }); },
-    notify: text => { heard.push(text); return true; } });
-  t.after(() => engine.close()); f.advance(5 * 60000);
-  assert.equal(await engine.run(), true); assert.equal(heard.length, 1);
-  assert.equal(engine.respond("Don't ask me about this again").handled, true);
-  assert.equal(f.journal.list()[0].status, 'dismissed');
-  engine.touch(); f.advance(7 * HOUR); f.check(1); f.sync();
-  assert.deepEqual(f.journal.conversationCandidates(), []);
-});
-
-test('proactive inference discards results when their project evidence changes while awaiting the model', async t => {
-  const f = fixture(t); f.cfg({ privacy: { memoryEnabled: true, contextForeground: false, contextEvents: false } });
-  f.check(1); f.check(1); const row = f.sync()[0]; f.reflect(row);
-  let finish, heard = false;
-  const engine = new ProactiveConversation({ journal: f.journal, settings: f.settings, now: f.now, random: () => 0,
-    observe: async () => ({}), memories: () => [], models: async () => ['qwen3.5:9b'],
-    infer: () => new Promise(resolve => { finish = resolve; }), notify() { heard = true; } });
-  t.after(() => engine.close()); f.advance(5 * 60000);
-  const work = engine.run(); await new Promise(resolve => setImmediate(resolve));
-  f.check(0); f.sync(); finish(JSON.stringify({ speak: true, message: 'This stale failure question must not appear.' }));
-  assert.equal(await work, false); assert.equal(heard, false);
-});
-
 test('curiosity lookup exposes current evidence with speculation labels and obeys project and memory boundaries', async t => {
   const f = fixture(t); f.check(1); f.check(1); const row = f.sync()[0]; f.reflect(row);
   const tools = new CodexTools({ curiosity: () => f.journal });
@@ -202,12 +154,4 @@ test('curiosity lookup exposes current evidence with speculation labels and obey
   assert.deepEqual((await tools.run('stella_curiosity_lookup', { id: row.id }, ctx)).questions, []);
   f.cfg({ privacy: { memoryEnabled: true } }); f.goals.projects.select(f.b);
   assert.deepEqual((await tools.run('stella_curiosity_lookup', { id: row.id }, ctx)).questions, []);
-});
-
-test('a feedback quiet period survives restart and ordinary foreground interaction', t => {
-  const f = fixture(t);
-  const make = () => new ProactiveConversation({ journal: f.journal, settings: f.settings, now: f.now, random: () => 0 });
-  let engine = make(); engine.defer(60); const nextAt = engine.status().nextAt; engine.close();
-  f.advance(10 * 60000); f.restart(); engine = make(); t.after(() => engine.close());
-  assert.equal(engine.status().nextAt, nextAt); engine.touch(); assert.equal(engine.status().nextAt, nextAt);
 });

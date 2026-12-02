@@ -71,7 +71,6 @@ const reminders = {
   rows: [{ id: 'reminder-list', label: 'Upcoming', control: 'reminders', actions: ['reminder-move', 'reminder-cancel'] }],
 };
 
-const trial = s => s.initiative?.phase || 'live';
 const behavior = {
   id: 'behavior', label: 'Behavior & awareness', icon: 'behavior',
   summary: s => s.config.autonomyEnabled || s.config.proactiveEnabled !== false ? 'Chatty' : 'Quiet',
@@ -94,11 +93,6 @@ const behavior = {
     { id: 'system', label: 'System tools', tip: 'Shell, file and web tools for your requests', control: 'switch', key: 'systemAccess' },
     { id: 'vision', label: 'Screen vision', tip: 'Screenshots for your requests; sent, never saved', control: 'switch', key: 'screenAwareness' },
     { id: 'reflect', label: 'Reflect on open questions', tip: 'At most twice an hour; never starts actions', control: 'switch', key: 'cognitiveEnabled', deeper: 'initiative' },
-    { id: 'trial', label: s => trial(s) === 'running' ? 'Quiet trial running' : 'Quiet trial', tip: 'One day of check-ins you review instead of hear',
-      control: 'buttons', deeper: 'initiative', buttons: [
-        { label: 'Start', action: 'initiative-start', visible: s => trial(s) === 'live' },
-        { label: 'Review', action: 'initiative-open', visible: s => trial(s) !== 'live' || s.initiative?.startedAt != null },
-        { label: 'Resume check-ins', action: 'initiative-resume', visible: s => trial(s) === 'review' }] },
     { id: 'routines', label: 'Named routines', tip: 'Teach steps once, ask by name', control: 'switch', key: 'routinesEnabled', deeper: 'initiative',
       get: s => s.config.routinesEnabled !== false, buttons: [{ label: 'Review', action: 'routines-open' }] },
     { id: 'curiosity', label: 'Learn from project evidence', control: 'switch', key: 'projectCuriosityEnabled', deeper: 'initiative',
