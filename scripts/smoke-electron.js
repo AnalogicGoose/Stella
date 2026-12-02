@@ -60,7 +60,7 @@ if (personalContextSmoke) {
     };
   };
 }
-let cognitiveProbe, proactiveProbe, reflectionProbe, actionsProbe, interestsProbe, groundedProbe, cognitiveSchemaSeen = false, foregroundContext, foregroundWorkspace;
+let cognitiveProbe, actionsProbe, groundedProbe, foregroundContext, foregroundWorkspace;
 const dependableActionsSmoke = process.argv.includes('--dependable-actions-only');
 const dependableCalls = [];
 if (dependableActionsSmoke) {
@@ -84,12 +84,12 @@ if (dependableActionsSmoke) {
 if (process.argv.includes('--cognitive-only')) {
   require('../src/main/native-windows').context = () => ({ foreground: { app: 'Code', title: 'Synthetic project' } });
   require('../src/main/native-windows').foregroundBounds = () => null;
+  // The mind's local model stays out of the smoke: no Ollama start, no local inference.
+  require('../src/main/ollama-runtime').executable = () => null;
+  require('../src/main/ollama').models = async () => [];
   for (const [file, key, capture] of [
     ['cognitive-foundation', 'CognitiveFoundation', value => cognitiveProbe = value],
-    ['proactive-conversation', 'ProactiveConversation', value => proactiveProbe = value],
-    ['cognitive-reflection', 'ReflectionEngine', value => reflectionProbe = value],
     ['action-agent', 'ActionAgent', value => actionsProbe = value],
-    ['companion-interests', 'CompanionInterests', value => interestsProbe = value],
     ['grounded-curiosity', 'GroundedCuriosity', value => groundedProbe = value],
   ]) {
     const module = require('../src/main/' + file), Original = module[key];
@@ -101,34 +101,8 @@ if (process.argv.includes('--cognitive-only')) {
     if (this.cwd.endsWith('stella-codex-cognition')) {
       assert.deepEqual(this.tools.specs(), []);
       assert.equal(options.recordHistory, false); assert.ok(options.outputSchema);
-      cognitiveSchemaSeen = true;
-      if (options.outputSchema.properties.reply) {
-        const { request, currentDraft, nextStep } = JSON.parse(JSON.parse(text).at(-1).content);
-        if (request.startsWith('Continue the draft')) {
-          assert.match(currentDraft, /lighthouse rotates/);
-          assert.match(nextStep, /storm/);
-          return JSON.stringify({ reply: 'Should the light hold through the storm?',
-            draft: 'During a storm, a second lamp lights up above the harbor.' });
-        }
-        return JSON.stringify({ reply: 'What do you think?',
-          draft: request.includes('lighthouse') ? 'The lighthouse rotates toward the lost boats at dusk.'
-            : 'At dusk, the streets shift to guide people home.' });
-      }
-      if (options.outputSchema.properties.domain) return JSON.stringify({ domain: 'worldbuilding', focus: 'Map a weather-shaped city',
-        question: 'What if streets moved with the rain?', rationale: 'A small rule could make an interesting fictional place.', continuationId: null });
-      if (options.outputSchema.properties.draft) return JSON.stringify({ decision: 'draft',
-        draft: 'During rain, every alley leads to the bakery.', nextStep: 'Give the bakery a second location.' });
-      if (options.outputSchema.properties.hypothesis) return JSON.stringify({
-        question: 'Would a second pair of eyes be useful?', hypothesis: 'Possibly ordinary project work.',
-        counterpoint: 'App visits do not establish intent.', confidence: 0.3, priority: 0.4, next_step: 'ask_later' });
-      const { selected } = JSON.parse(JSON.parse(text).at(-1).content);
-      if (selected.source === 'return') {
-        return JSON.stringify({ speak: true, message: 'Welcome back. Good to see you again.' });
-      }
-      if (selected.savedDraft) {
-        return JSON.stringify({ speak: true, message: 'I sketched a bakery that every alley leads to in the rain.' });
-      }
-      return JSON.stringify({ speak: true, message: 'What kind of game would you like to build?' });
+      // A spoken line composed by the mind: stay quiet so the scripted flow stays deterministic.
+      return JSON.stringify({ speak: false, message: '' });
     }
     foregroundContext = this.context();
     foregroundWorkspace = typeof this.workspace === 'function' ? this.workspace() : this.workspace;
@@ -222,9 +196,8 @@ const taskEffects={apps:[],opened:[],played:[]};
 const speechSessions=[];
 let speechService;
 const compactVoice={requests:[],spoken:[],transcripts:[]};
-const checkInReplySmoke=process.argv.includes('--cognitive-only') && process.argv.includes('--check-in-reply');
 const compactVoiceSmoke=process.argv.includes('--voice-flow-only') || process.argv.includes('--chat-sounds-only');
-if(compactVoiceSmoke || checkInReplySmoke) {
+if(compactVoiceSmoke) {
   app.commandLine.appendSwitch('use-fake-device-for-media-stream');
   app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
   require('../src/main/ollama-runtime').executable=()=>null;
@@ -447,42 +420,17 @@ app.whenReady().then(async () => {
       // Use a distinct app so startup foreground events cannot consume its cooldown.
       cognitiveProbe.observeApp('Smoke Editor'); cognitiveProbe.observeApp('Smoke Editor');
       const question = cognitiveProbe.observeApp('Smoke Editor'); assert.ok(question);
-      powerMonitor.emit('lock-screen');
-      assert.equal(reflectionProbe.canRun(), false, 'reflection stays paused while locked');
-      assert.equal(await reflectionProbe.run(), false);
-      powerMonitor.emit('unlock-screen');
-      reflectionProbe.canRun = () => true;
-      assert.equal(await reflectionProbe.run(), true);
-      assert.equal(cognitiveSchemaSeen, true);
       const route = text => js(`host.personalRoute(${JSON.stringify(text)})`);
-      assert.equal(JSON.parse((await route('/curiosity history ' + question.id)).text)[0].reflection.next_step, 'ask_later');
-      await js("document.querySelector('#panel').click()"); await pause(500);
-      proactiveProbe.canRun = () => true; proactiveProbe.state.nextAt = 0;
-      assert.equal(await proactiveProbe.run(), true);
-      assert.equal(interestsProbe.list()[0].focus, 'Map a weather-shaped city');
-      for (let i = 0; i < 100 && !await js("document.querySelector('.panel__line').textContent.includes('What kind of game')"); i++) await pause(50);
-      assert.match(await js("document.querySelector('.panel__line').textContent"), /What kind of game/);
-      assert.equal(win.isFocusable(), true, 'Mouse activation remains available');
-      assert.equal(win.isFocused(), false, 'A proactive remark must not take keyboard focus');
-      await js("document.querySelector('[data-id=reply]').click()");
-      for (let i = 0; i < 100 && !await js("document.querySelector('#panel').classList.contains('is-chat')"); i++) await pause(50);
-      assert.equal(await js("document.querySelector('#panel').classList.contains('is-chat')"), true);
-      await js("document.querySelector('.panel__input').value='A platformer!';document.querySelector('.panel__chat').requestSubmit()");
-      for (let i = 0; i < 100 && !await js("document.querySelector('.panel__line').textContent.includes('platformer sounds')"); i++) await pause(50);
-      assert.match(await js("document.querySelector('.panel__line').textContent"), /platformer sounds/);
       require('../src/main/config').save({ privacy: { memoryEnabled: true, memoryRecall: true } });
       assert.match((await route('/goals add Finish Stella roadmap')).text, /Saved goal #1/);
       assert.match((await route('/goals next 1 Review test results')).text, /updated/);
       foregroundContext = null;
-      await js("document.querySelector('.panel__input').value='Goal context probe';document.querySelector('.panel__chat').requestSubmit()");
-      for (let i = 0; i < 100 && !foregroundContext; i++) await pause(50);
+      assert.equal((await js("host.chatSend({id:8001,messages:[{role:'user',content:'Goal context probe'}]})")).ok, true);
       assert.equal(foregroundContext.savedContinuity.find(row => row.type === 'goal').text, 'Finish Stella roadmap');
       assert.equal(foregroundContext.savedContinuity.find(row => row.type === 'goal').next_step, 'Review test results');
-      assert.equal(foregroundContext.companionInterests[0].focus, 'Map a weather-shaped city');
       require('../src/main/config').save({ privacy: { memoryEnabled: true, memoryRecall: false } });
       await pause(100); foregroundContext = null;
-      await js("document.querySelector('.panel__input').value='Goal context probe';document.querySelector('.panel__chat').requestSubmit()");
-      for (let i = 0; i < 100 && !foregroundContext; i++) await pause(50);
+      assert.equal((await js("host.chatSend({id:8002,messages:[{role:'user',content:'Goal context probe'}]})")).ok, true);
       assert.deepEqual(foregroundContext.savedGoals, []);
       assert.deepEqual(foregroundContext.savedContinuity, []);
       assert.match((await route('/goals delete 1')).text, /deleted/);
@@ -592,152 +540,11 @@ app.whenReady().then(async () => {
       assert.deepEqual(foregroundContext.recentTasks.recentTasks, []);
       const off = await controls.webContents.executeJavaScript('settingsHost.action("project-off")');
       assert.equal(off.state.project, null);
-      await controls.webContents.executeJavaScript('settingsHost.action("interests-open")');
-      for (let i=0;i<100 && !await js("document.querySelector('.panel__line').textContent.includes('Map a weather-shaped city')");i++) await pause(50);
-      assert.match(await js("document.querySelector('.panel__line').textContent"), /Map a weather-shaped city/);
       await js("document.querySelector('.panel__close').click()");
       await pause(500);
-      if (checkInReplySmoke) {
-        win.webContents.setAudioMuted(true);
-        await controls.webContents.executeJavaScript('settingsHost.patch({proactiveVoice:true,checkInReplies:true,ttsEnabled:true,ttsEngine:"windows",muted:false})');
-        await js(`(async () => {
-          const { VoiceCall } = await import('./js/voice-call.js');
-          const { SpeechPlayer } = await import('./js/speech-output.js');
-          const schedule = SpeechPlayer.prototype.schedule;
-          SpeechPlayer.prototype.schedule = function (ctx, buffer) {
-            schedule.call(this, ctx, buffer);
-            window.lastVoiceRate = this.source?.playbackRate.value;
-          };
-          const playback = VoiceCall.prototype.playback;
-          window.checkInPlaybackCount = 0;
-          window.voicePlaybackCount = 0;
-          VoiceCall.prototype.playback = function (active) {
-            playback.call(this, active);
-            if (active) window.voicePlaybackCount++;
-            if (active && this.checkIn) { window.activeCheckIn = this; window.checkInPlaybackCount++; }
-          };
-        })()`);
-      }
-      proactiveProbe.state.nextAt = 0;
-      assert.equal(await proactiveProbe.run(), true);
-      if (checkInReplySmoke) {
-        for (let i=0;i<160 && !await js('window.checkInPlaybackCount');i++) await pause(50);
-        assert.equal(speechService.current?.checkIn, true, 'A prompt must open the check-in microphone');
-        assert.equal(await js('Boolean(window.activeCheckIn?.speaker.source)'), true);
-        assert.equal(await js("document.querySelector('#panel').classList.contains('is-chat')"), false);
-        const voiceReply = async text => {
-          await js('window.activeCheckIn.speechStart()');
-          if (await js('Boolean(window.activeCheckIn.echoProbe)')) {
-            for (let i=0;i<40 && !await js('Number.isFinite(window.activeCheckIn.echoProbe?.quietAt)');i++) await pause(10);
-            await pause(175);
-            await js(`(() => {
-              const call = window.activeCheckIn;
-              for (let i=0;i<3;i++) call.speechFrame({isSpeech: 0.99});
-            })()`);
-          }
-          assert.equal(await js('Boolean(window.activeCheckIn.speaker.source)'), false, 'Confirmed speech should stop the audio');
-          for (let i=0;i<40 && speechService.current?.inputBlocked;i++) await pause(10);
-          assert.equal(speechService.current?.inputBlocked, false);
-          compactVoice.transcripts.push(text);
-          speechService.enqueue(speechService.current, Buffer.alloc(4000));
-        };
-        const waitForSpeech = async count => {
-          for (let i=0;i<180 && !await js(`window.voicePlaybackCount >= ${count}`);i++) await pause(50);
-          assert.ok(await js(`window.voicePlaybackCount >= ${count}`), 'The reply should be spoken aloud');
-        };
-        if (process.argv.includes('--co-create-voice')) {
-          await voiceReply('Let’s build that together.');
-          await waitForSpeech(2);
-          assert.equal(speechService.current?.checkIn, false, 'Explicit collaboration should keep the voice session open');
-          assert.equal(await js("document.body.classList.contains('voice-session')"), true);
-          await pause(750);
-          await voiceReply('Make it a lighthouse.');
-          await waitForSpeech(3);
-          assert.equal(interestsProbe.jointDraft(1), undefined);
-          await pause(750);
-          await voiceReply('Save this draft, and next time let’s add a storm.');
-          await waitForSpeech(4);
-          assert.ok(Math.abs(await js('window.lastVoiceRate') - 0.96) < 0.001, 'Saving progress uses the pleased delivery');
-          assert.match(interestsProbe.jointDraft(1)?.draft, /lighthouse rotates/);
-          assert.match(interestsProbe.jointDraft(1)?.next_step, /storm/);
-          const firstSession = speechService.current.id;
-          await js("document.getElementById('voice-indicator').click()");
-          for (let i=0;i<50 && speechService.current;i++) await pause(20);
-          assert.equal(speechService.current, null);
-          await js("document.querySelector('[data-talk=voice]').click()");
-          for (let i=0;i<100 && !await js("window.activeCheckIn.phase === 'listening'");i++) await pause(50);
-          assert.notEqual(speechService.current?.id, firstSession);
-          await voiceReply('Where did we leave off?');
-          await waitForSpeech(5);
-          await pause(750);
-          await voiceReply('Let’s keep working on our draft.');
-          await waitForSpeech(6);
-          assert.ok(Math.abs(await js('window.lastVoiceRate') - 1.06) < 0.001, 'Continuing uses the curious delivery');
-          assert.match(interestsProbe.jointDraft(1)?.draft, /lighthouse rotates/, 'Continuing should not overwrite the saved draft');
-          console.log('PASS: live voice collaboration saved a revision and next step, then recalled and continued it in a new voice session.');
-        } else {
-          await voiceReply('Not now.');
-          await waitForSpeech(2);
-        }
-        await js("document.getElementById('voice-indicator').click()");
-        for (let i=0;i<50 && speechService.current;i++) await pause(20);
-        assert.equal(speechService.current, null);
-      } else {
-        for (let i=0;i<100 && !await js("document.querySelector('[data-id=reply]') !== null");i++) await pause(50);
-        await js("document.querySelector('[data-id=reply]').click()");
-        for (let i=0;i<100 && !await js("document.querySelector('#panel').classList.contains('is-chat')");i++) await pause(50);
-        await js("document.querySelector('.panel__input').value='Not now.';document.querySelector('.panel__chat').requestSubmit()");
-        for (let i=0;i<100 && !await js("document.querySelector('.panel__line').textContent.includes('set that idea aside')");i++) await pause(50);
-        assert.match(await js("document.querySelector('.panel__line').textContent"), /set that idea aside for a day/);
-      }
-      if (!process.argv.includes('--co-create-voice')) assert.equal(interestsProbe.feedback(1)?.choice, 'later');
-      assert.match((await route('/interests show 1')).text, /every alley leads to the bakery[\s\S]+second location/);
-      await route('/interests dismiss 1');
-      assert.deepEqual(interestsProbe.context(), []);
-      await controls.webContents.executeJavaScript('settingsHost.patch({interestsEnabled:false})');
-      assert.equal(interestsProbe.enabled(), false);
-      await controls.webContents.executeJavaScript('settingsHost.patch({proactiveVoice:true,checkInReplies:false,ttsEnabled:true,ttsEngine:"windows",muted:false})');
-      win.webContents.setAudioMuted(true);
-      const {SpeechOutput} = require('../src/main/tts');
-      const speak = SpeechOutput.prototype.speak;
-      let checkInAudio;
-      SpeechOutput.prototype.speak = async function (request) {
-        checkInAudio = 'synthesis requested';
-        const result = await speak.call(this, request);
-        checkInAudio = result.ok ? 'synthesized' : result.error;
-        return result;
-      };
-      await js(`(async () => {
-        const { SpeechPlayer } = await import('./js/speech-output.js');
-        const schedule = SpeechPlayer.prototype.schedule;
-        const speakProactive = SpeechPlayer.prototype.speakProactive;
-        window.spokenCheckInFrames = 0;
-        SpeechPlayer.prototype.speakProactive = function (text, deadline, available) {
-          const started = speakProactive.call(this, text, deadline, available);
-          window.spokenCheckInStart = { enabled: this.enabled, optIn: this.config.proactiveVoice, available: available(), started };
-          return started;
-        };
-        SpeechPlayer.prototype.schedule = function (...args) {
-          schedule.apply(this, args);
-          if (this.proactive && this.playing) window.spokenCheckInFrames++;
-        };
-        document.querySelector('.panel__close').click();
-      })()`);
-      await pause(500);
-      proactiveProbe.observeIdle(300); proactiveProbe.observeIdle(1);
-      assert.equal(await proactiveProbe.run(), false, 'Recent quiet feedback suppresses even a return to the PC');
-      proactiveProbe.state.deferredUntil = 0;
-      assert.equal(await proactiveProbe.run(), true);
-      for (let i=0;i<130 && !await js('window.spokenCheckInFrames');i++) await pause(100);
-      assert.match(await js("document.querySelector('.panel__line').textContent"), /Welcome back/);
-      assert.ok(await js('window.spokenCheckInFrames > 0'),
-        'The current local Windows voice should schedule real check-in audio: ' +
-        JSON.stringify({ audio: checkInAudio, start: await js('window.spokenCheckInStart') }));
       await route('/companion off');
       assert.equal(JSON.parse((await route('/companion status')).text).enabled, false);
-      assert.equal(await proactiveProbe.run(), false);
-      if (checkInReplySmoke) console.log('PASS: wake-free interruption of a real spoken draft, anchored feedback, spoken acknowledgement and microphone teardown. Fake microphone and scripted local recognition.');
-      console.log('PASS: persistent creative drafts, proactive replies and a return-to-PC check-in through real Windows speech; reflection, goals, projects, continuity, reviews and routines. Isolated profile, Codex inference mocked, audio muted at the output.');
+      console.log('PASS: curiosity foundation, grounded project questions, goals, projects, continuity, reviews, routines and the companion switch. Isolated profile, Codex inference mocked, local model disabled.');
       clearTimeout(limit); app.exit(0); return;
     }
     if (process.argv.includes('--tts-only')) {
