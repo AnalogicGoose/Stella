@@ -56,3 +56,12 @@ test('slash commands are never reactions', async () => {
   assert.equal(await run('/mind forget 3'), null);
   assert.equal(standaloneReaction('/interests dismiss 1'), null);
 });
+
+for (const t of ["that's wrong", "that’s not true", 'Not quite', 'eso no es cierto', 'No es así', 'te equivocas'])
+  test(`correction: ${t}`, async () => assert.equal(await run(t), 'correction'));
+for (const t of ["that's wrong", 'eso no es cierto', 'No es así', 'te equivocas'])
+  test(`standalone correction: ${t}`, () => assert.equal(standaloneReaction(t), 'correction'));
+test('dismissal still wins over correction', async () => assert.equal(await run('forget that'), 'dismissed'));
+test('a long sentence containing a correction phrase is not a correction', async () =>
+  assert.equal(await run("that's wrong but I really liked the video you showed me yesterday"), 'engaged'));
+test('slash commands are not corrections', async () => assert.equal(await run('/wrong'), null));

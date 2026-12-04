@@ -37,7 +37,7 @@ function fixture({ cfg = {}, urge: urgeOptions = {}, vectors = {}, canRun, inter
     local: local || (async () => { throw Error('local unavailable'); }) });
   return { mind, store, urge, thinker, thoughts, interests, journal, notifications, clock, settings };
 }
-const thought = (...candidates) => ({ candidates, beliefs: [] });
+const thought = (...candidates) => ({ candidates, beliefs: [], gaps: [] });
 const share = (topic, value = 0.9, kind = 'share') => ({ kind, topic, content: `I keep thinking about ${topic}.`, value });
 
 test('a strong thought is spoken without any timer', async () => {
@@ -183,7 +183,7 @@ test('"not now" defers speech and drops the candidate; explain names the topic',
 
 test('route answers /mind, natural questions and /mind reset', async () => {
   const f = fixture();
-  f.thoughts.push({ candidates: [share('lantern festival', 0.2)], beliefs: [{ text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' }] });
+  f.thoughts.push({ candidates: [share('lantern festival', 0.2)], beliefs: [{ text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' }], gaps: [] });
   await f.mind.run();
   assert.equal(f.store.events({ kind: 'told' }).length, 1);
   assert.match(f.mind.route('/mind').text, /lantern festival/);
@@ -198,11 +198,11 @@ test('route answers /mind, natural questions and /mind reset', async () => {
 test('a forgotten told belief fed again records no new told event', async () => {
   const f = fixture();
   const belief = { text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' };
-  f.thoughts.push({ candidates: [], beliefs: [belief] });
+  f.thoughts.push({ candidates: [], beliefs: [belief], gaps: [] });
   await f.mind.run();
   assert.equal(f.store.events({ kind: 'told' }).length, 1);
   f.store.forgetBelief(f.store.beliefs()[0].id);
-  f.thoughts.push({ candidates: [], beliefs: [belief] });
+  f.thoughts.push({ candidates: [], beliefs: [belief], gaps: [] });
   await f.mind.run();
   assert.equal(f.store.events({ kind: 'told' }).length, 1);
   assert.deepEqual(f.store.beliefs(), []);
@@ -210,7 +210,7 @@ test('a forgotten told belief fed again records no new told event', async () => 
 
 test('Spanish questions with an opening ¿ are answered', async () => {
   const f = fixture({ cfg: { lang: 'es' } });
-  f.thoughts.push({ candidates: [share('lantern festival', 0.2)], beliefs: [{ text: 'Va al gimnasio los lunes.', confidence: 0.8, source: 'told' }] });
+  f.thoughts.push({ candidates: [share('lantern festival', 0.2)], beliefs: [{ text: 'Va al gimnasio los lunes.', confidence: 0.8, source: 'told' }], gaps: [] });
   await f.mind.run();
   assert.match(f.mind.route('¿Qué sabes de mí?').text, /gimnasio los lunes/);
   assert.match(f.mind.route('¿En qué estás pensando?').text, /lantern festival/);
@@ -227,7 +227,7 @@ test('/mind reset during an in-flight thought cancels it, clears pending trigger
   assert.equal(f.thinker.cancelled, 1);
   assert.equal(f.thinker.cleared, 1);
   release({ candidates: [share('lantern festival', 0.9)],
-    beliefs: [{ text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' }] });
+    beliefs: [{ text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' }], gaps: [] });
   assert.equal(await work, false);
   assert.deepEqual(f.store.topics(), []);
   assert.deepEqual(f.store.beliefs(), []);
@@ -371,10 +371,10 @@ test('dismissing a topic also dismisses the interest row of a spread near-duplic
 
 test('a near-duplicate belief is not stored twice', async () => {
   const f = fixture();
-  f.thoughts.push({ candidates: [], beliefs: [{ text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' }] });
+  f.thoughts.push({ candidates: [], beliefs: [{ text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' }], gaps: [] });
   await f.mind.run();
   f.clock.now += MINUTE;
-  f.thoughts.push({ candidates: [], beliefs: [{ text: 'He goes to the gym on Mondays!', confidence: 0.7, source: 'inferred' }] });
+  f.thoughts.push({ candidates: [], beliefs: [{ text: 'He goes to the gym on Mondays!', confidence: 0.7, source: 'inferred' }], gaps: [] });
   await f.mind.run();
   assert.deepEqual(f.store.beliefs().map(b => b.text), ['He goes to the gym on Mondays.']);
 });
@@ -404,7 +404,7 @@ test('sensitive beliefs are never stored', async () => {
   f.thoughts.push({ candidates: [], beliefs: [
     { text: 'His bank is Santander.', confidence: 0.8, source: 'told' },
     { text: 'Su contraseña del wifi es gato.', confidence: 0.8, source: 'told' },
-    { text: 'He likes rainy afternoons.', confidence: 0.8, source: 'told' }] });
+    { text: 'He likes rainy afternoons.', confidence: 0.8, source: 'told' }], gaps: [] });
   await f.mind.run();
   assert.deepEqual(f.store.beliefs().map(b => b.text), ['He likes rainy afternoons.']);
 });

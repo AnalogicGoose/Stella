@@ -65,6 +65,9 @@ const LATER_PHRASE = "(?:not now|not right now|maybe later|later|another time|i'
   'agora nao|mais tarde|depois|plus tard|pas maintenant)';
 const standalone = phrase =>
   new RegExp(String.raw`^(?:${FILLER}[,.!\s]+)*${phrase}(?:[,.!\s]+(?:${phrase}|${FILLER}))*[.!\s]*$`);
+const CORRECTION_PHRASE = "(?:(?:that'?s|that is|it'?s|it is) (?:wrong|not true|incorrect|not right)|not quite|" +
+  'eso no es (?:cierto|verdad|asi)|no es asi|te equivocas|estas equivocad[oa]|eso es falso)';
+const CORRECTION = new RegExp(String.raw`^(?:${FILLER}[,.!\s]+)*${CORRECTION_PHRASE}[.!\s]*$`);
 const STANDALONE_LATER = standalone(LATER_PHRASE);
 const STANDALONE_REACTION = standalone(`(?:${DISMISS_PHRASE}|${LATER_PHRASE})`);
 
@@ -102,6 +105,7 @@ async function classifyReaction({ text, latencyMs, embedFn = embed }) {
   const words = wordCount(norm);
   if (hit(STRONG_DISMISS, norm) || (words <= SHORT_REPLY_WORDS && hit(WEAK_DISMISS, norm))) return 'dismissed';
   if (STANDALONE_LATER.test(norm)) return 'later';
+  if (words <= SHORT_REPLY_WORDS && CORRECTION.test(norm)) return 'correction';
 
   try {
     const vec = await embedFn(String(text));
@@ -119,6 +123,7 @@ function standaloneReaction(text) {
   if (typeof text !== 'string' || isCommand(text)) return null;
   const norm = normalize(text).trim();
   if (!norm || wordCount(norm) > SHORT_REPLY_WORDS) return null;
+  if (CORRECTION.test(norm)) return 'correction';
   if (!STANDALONE_REACTION.test(norm)) return null;
   if (hit(STRONG_DISMISS, norm) || hit(WEAK_DISMISS, norm)) return 'dismissed';
   return STANDALONE_LATER.test(norm) ? 'later' : null;
