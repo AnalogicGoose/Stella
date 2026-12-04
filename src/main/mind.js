@@ -42,6 +42,8 @@ const FAIL_BACKOFF_MAX = 30 * MINUTE;
 // Told beliefs passed to the composer for a follow-up.
 const FOLLOW_UP_LIMIT = 2;
 const ABSENCE_MOMENTS = new Set(['return', 'long-return']);
+// A moment gap never asked within a day is stale: its moment has passed.
+const MOMENT_GAP_TTL = DAY;
 // Thinker candidate kinds mapped onto stored topic kinds.
 const TOPIC_KIND = { question: 'question', share: 'share', want: 'want', offer: 'want', react: 'share' };
 const EXPLAIN = /^why did you (?:bring (?:that|this|it) up|say (?:that|this)|speak up)[.!?\s]*$/i;
@@ -400,6 +402,16 @@ class Mind {
     try { if (gap && from.includes(gap.status)) this.store.setGap(id, status); } catch { /* the reaction still holds */ }
   }
 
+  // Moment gaps that were never asked (their candidate decayed or was outranked) are dropped after a day.
+  dropStaleMomentGaps() {
+    try {
+      const cutoff = this.now() - MOMENT_GAP_TTL;
+      for (const g of this.store.gaps({ status: 'open' })) {
+        if (g.source === 'moment' && g.askedCount === 0 && g.createdAt < cutoff) this.store.setGap(g.id, 'dropped');
+      }
+    } catch { /* retried on the next run */ }
+  }
+
   // A raised topic nobody answered within the reply window (or before her next line) counts as ignored.
   // Its gap goes back to open once; asked twice and ignored again, it is dropped.
   settleIgnored(force = false) {
@@ -418,6 +430,7 @@ class Mind {
     let finish; this.done = new Promise(resolve => { finish = resolve; });
     try {
       this.settleIgnored();
+      this.dropStaleMomentGaps();
       // Only an answer given before this thought started can be in it.
       const answering = this.answering;
       const thought = await this.thinker.step();
@@ -516,7 +529,8 @@ class Mind {
       this.thinker.trigger('answer', { correction: text });
       return { handled: true, pursuitFeedback: true, text: es ? 'Entendido, me equivoqué.' : 'Got it, I had that wrong.' };
     } else if (reaction === 'later') {
-      this.moveGap(last.gapId, 'open');
+      // "Later" carries no penalty: the ask it answered is undone.
+      if (last.gapId != null) { try { this.store.unask(last.gapId); } catch { /* the deferral still holds */ } }
       this.urge.drop(topic.id); this.defer(BUSY_PAUSE);
       return { handled: true, pursuitFeedback: true, endVoice: true,
         text: es ? 'Claro. Lo dejamos para más tarde.' : 'Of course. Later, then.' };

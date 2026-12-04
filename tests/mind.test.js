@@ -811,3 +811,36 @@ test('/mind reset clears absence and session state', () => {
   assert.equal(f.mind.sessions.current(), null);
   assert.deepEqual(f.mind.lastLines, []);
 });
+
+test('"later" undoes the ask, so one later ignore does not drop the gap', async () => {
+  const f = fixture({ urge: { threshold: 0.1 } });
+  f.thoughts.push(gapThought('What game is he playing tonight?'));
+  assert.equal(await f.mind.run(), true);
+  assert.equal(f.store.gaps()[0].askedCount, 1);
+  await f.mind.respond('not now', f.notifications[0].opts.replyTo);
+  assert.deepEqual([f.store.gaps()[0].status, f.store.gaps()[0].askedCount], ['open', 0]);
+  f.clock.now += BUSY_PAUSE * MINUTE;
+  f.thoughts.push(gapThought('What game is he playing tonight?'));
+  assert.equal(await f.mind.run(), true, 'asked again');
+  f.clock.now += 10 * MINUTE;
+  await f.mind.run();
+  const [gap] = f.store.gaps();
+  assert.equal(gap.status, 'open');
+  assert.equal(gap.askedCount, 1);
+});
+
+test('unspoken moment gaps older than a day are dropped', async () => {
+  const f = fixture({ start: TEN_AM, canRun: () => false });
+  returnAfter(f, 2 * HOUR);
+  await f.mind.run();
+  const thinkerGap = f.store.gap({ question: 'What game is he playing?', value: 0.5, source: 'thinker' });
+  const [moment] = f.store.gaps().filter(g => g.source === 'moment');
+  assert.equal(moment.status, 'open');
+  f.clock.now += DAY_MS - 1;
+  await f.mind.run();
+  assert.equal(f.store.gaps().find(g => g.id === moment.id).status, 'open', 'not yet a day old');
+  f.clock.now += 2;
+  await f.mind.run();
+  assert.equal(f.store.gaps().find(g => g.id === moment.id).status, 'dropped');
+  assert.equal(f.store.gaps().find(g => g.id === thinkerGap.id).status, 'open', 'thinker gaps are kept');
+});

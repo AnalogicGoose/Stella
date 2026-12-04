@@ -194,6 +194,12 @@ class MindStore {
     return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE id=?').get(id));
   }
 
+  // Undoes an ask ("later"): an asked gap goes back to open and the ask is not counted. Other statuses are kept.
+  unask(id) {
+    this.db.prepare("UPDATE gaps SET status='open', asked_count=MAX(0, asked_count-1) WHERE id=? AND status='asked'").run(id);
+    return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE id=?').get(id));
+  }
+
   getState(key) {
     const row = this.db.prepare('SELECT value FROM state WHERE key=?').get(key);
     return row ? parse(row.value) : null;

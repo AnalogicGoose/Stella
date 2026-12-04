@@ -180,3 +180,11 @@ test('prompt tolerates a context with no fields', () => {
   assert.deepEqual(p.openGaps, []); assert.deepEqual(p.projectQuestions, []);
 });
 test('system prompt puts the owner first', () => assert.match(SYSTEM, /Your first interest is the owner/));
+test('moment gaps are not listed as open gaps for the thinker', () => {
+  const store = new MindStore({ file: ':memory:' });
+  store.gap({ question: 'What game is he playing?', subject: 'games', value: 0.5, source: 'thinker' });
+  store.gap({ question: 'Where was he and how did it go?', value: 0.75, source: 'moment', key: 'moment:return:1' });
+  store.gap({ question: 'Where was he and how did it go?', value: 0.75, source: 'moment', key: 'moment:return:2' });
+  const th = new Thinker({ store, chat: async () => EMPTY, ready: async () => true, paused: () => false });
+  assert.deepEqual(JSON.parse(th.prompt([['quiet']])).openGaps, ['What game is he playing?']);
+});

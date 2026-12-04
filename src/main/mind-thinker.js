@@ -69,8 +69,9 @@ class Thinker {
     const { store } = this;
     const all = store.topics({ includeSuppressed: true });
     let ctx; try { ctx = this.context() || {}; } catch { ctx = {}; }
+    // Moment gaps are bound to one occurrence and already travel with the moment's candidate.
     const openGaps = [...store.gaps({ status: 'open' }), ...store.gaps({ status: 'asked' })]
-      .sort((a, b) => b.id - a.id).slice(0, GAP_LIMIT).map(g => g.question);
+      .filter(g => g.source !== 'moment').sort((a, b) => b.id - a.id).slice(0, GAP_LIMIT).map(g => g.question);
     const projectQuestions = (Array.isArray(ctx.inquiries) ? ctx.inquiries : []).slice(0, INQUIRY_LIMIT)
       .map(q => ({ question: q.question, subject: q.subject }));
     return JSON.stringify({

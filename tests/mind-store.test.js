@@ -167,3 +167,19 @@ test('hasActivitySubject finds an earlier activity event by subject', () => {
   assert.equal(s.hasActivitySubject('Dandadan'), false, 'only activity events count');
   assert.equal(s.hasActivitySubject('frieren'), false, 'exact match');
 });
+
+test('unask undoes an ask without touching other statuses', () => {
+  const s = new MindStore({ file: ':memory:' });
+  const g = s.gap({ question: 'What game is he playing?', value: 0.5, source: 'thinker' });
+  s.setGap(g.id, 'asked');
+  const back = s.unask(g.id);
+  assert.equal(back.status, 'open');
+  assert.equal(back.askedCount, 0);
+  assert.equal(s.unask(g.id).askedCount, 0, 'an open gap is left as it is');
+  s.setGap(g.id, 'asked'); s.setGap(g.id, 'answered');
+  assert.equal(s.unask(g.id).status, 'answered');
+  // setGap keeps its behaviour: open does not change the count.
+  const h = s.gap({ question: 'Other?', value: 0.5, source: 'thinker' });
+  s.setGap(h.id, 'asked');
+  assert.equal(s.setGap(h.id, 'open').askedCount, 1);
+});
