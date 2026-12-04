@@ -29,7 +29,19 @@ const ENGAGED = 0.3;
 const COOLED = -0.15;
 // Values for topics fed from existing sources rather than from a thought.
 // A project at 0.55 can surface once on its own (pull 1.1); novelty then keeps it from repeating.
-const SOURCE_VALUE = { interest: 0.4, inquiry: 0.6, project: 0.55 };
+// Her own interests come last (pull 0.6, below the threshold alone).
+const SOURCE_VALUE = { interest: 0.3, inquiry: 0.6, project: 0.55 };
+// A thinker candidate this close to one of her interest topics counts as her own interest.
+const OWN_MATCH = 0.9;
+// At most OWN_CAP of her last LINE_MEMORY spoken lines may be about her own interests.
+const LINE_MEMORY = 5;
+const OWN_CAP = 1;
+// Both composers failing: retry after 3 min, doubling up to 30 min.
+const FAIL_BACKOFF = 3 * MINUTE;
+const FAIL_BACKOFF_MAX = 30 * MINUTE;
+// Told beliefs passed to the composer for a follow-up.
+const FOLLOW_UP_LIMIT = 2;
+const ABSENCE_MOMENTS = new Set(['return', 'long-return']);
 // Thinker candidate kinds mapped onto stored topic kinds.
 const TOPIC_KIND = { question: 'question', share: 'share', want: 'want', offer: 'want', react: 'share' };
 const EXPLAIN = /^why did you (?:bring (?:that|this|it) up|say (?:that|this)|speak up)[.!?\s]*$/i;
@@ -66,6 +78,12 @@ class Mind {
     // Absence and the new-subject limit survive a restart: an absence in progress still ends in a return.
     this.awaySince = this.restore('awaySince'); this.away = this.awaySince != null;
     this.lastNewSubjectAt = this.restore('lastNewSubjectAt');
+    // Whether each of her last spoken lines was about her own interests (persisted for the 1-in-5 cap).
+    this.lastLines = this.restoreLines();
+    // Topic id -> { until, ms }: both composers failed, so the pick is skipped until then (in memory only).
+    this.failBackoff = new Map();
+    // The answer the thinker has not turned into beliefs yet: its told beliefs are linked to it.
+    this.answering = null;
     // Subject sessions (public: the app reads sessions.current()); moments wait here until the next run.
     this.sessions = new Sessions({ now }); this.moments = []; this.heldMoments = [];
     // Topic id -> time before which a declined topic is not added to the urge again (in memory only).
@@ -93,6 +111,13 @@ class Mind {
 
   restore(key) {
     try { const value = this.store.getState(key); return Number.isFinite(value) ? value : null; } catch { return null; }
+  }
+  restoreLines() {
+    try {
+      const value = this.store.getState('lastLines');
+      return Array.isArray(value)
+        ? value.filter(l => l && Number.isFinite(l.at) && typeof l.own === 'boolean').slice(-LINE_MEMORY) : [];
+    } catch { return []; }
   }
   persist(key, value) {
     if (value != null && !this.enabled()) return;
@@ -129,7 +154,7 @@ class Mind {
 
   // Any earlier activity event about this subject (old events without subjects never match).
   seen(subject) {
-    try { return this.store.events({ kind: 'activity' }).some(e => e.data?.subject === subject); } catch { return true; }
+    try { return this.store.hasActivitySubject(subject); } catch { return true; }
   }
 
   // A subject change closes the running session and may be a moment: surfacing, something new, or working on her.
@@ -187,14 +212,18 @@ class Mind {
 
   returned() {
     const at = this.now();
-    const awayMs = at - (this.awaySince ?? at);
+    const from = this.awaySince ?? at;
+    const awayMs = at - from;
     this.away = false; this.awaySince = null; this.persist('awaySince', null);
     this.observe('presence', { state: 'return', awayMs });
     const held = this.heldMoments; this.heldMoments = [];
     if (!this.enabled()) return;
     let lastReturnAt = null;
     try { lastReturnAt = this.store.getState('lastReturnAt'); } catch { /* treated as the first return */ }
-    this.moments.push(...held, ...[pickMoment({ kind: 'return', awayMs, at, lastReturnAt })].filter(Boolean));
+    const moment = pickMoment({ kind: 'return', awayMs, at, lastReturnAt });
+    // The away period, for the told event if he answers.
+    if (moment) moment.facts = { ...moment.facts, from, to: at };
+    this.moments.push(...held, ...[moment].filter(Boolean));
     this.persist('lastReturnAt', at);
   }
 
@@ -209,12 +238,29 @@ class Mind {
     const subject = moment.facts?.subject ?? null;
     let gapId = null;
     try {
-      const gap = this.store.gap({ question: moment.question, subject, value: moment.value, source: 'moment' });
-      // Only an open gap is linked; an answered or dropped one keeps its status.
+      // Each occurrence gets its own gap: a moment that fires again is a new question, not the old answered one.
+      const gap = this.store.gap({ question: moment.question, subject, value: moment.value, source: 'moment',
+        key: `${moment.key}@${this.now()}` });
       if (gap?.status === 'open') gapId = gap.id;
     } catch { /* the moment can still be asked */ }
+    const known = this.followUps(moment);
     await this.admit({ key: moment.key, kind: 'question', urgeKind: 'question', label: moment.question,
-      content: JSON.stringify(moment.facts), value: moment.value, source: 'moment', data: { moment, subject, gapId } });
+      content: JSON.stringify(moment.facts), value: moment.value, source: 'moment', data: { moment, subject, gapId, known } });
+  }
+
+  // Told beliefs a moment can build on: the same subject, or for a return the same local hour (±1) on the same weekday.
+  followUps(moment) {
+    let told;
+    try { told = this.store.beliefs().filter(b => b.source === 'told'); } catch { return []; }
+    const subject = typeof moment.facts?.subject === 'string' ? moment.facts.subject.toLowerCase() : '';
+    const to = ABSENCE_MOMENTS.has(moment.type) && Number.isFinite(moment.facts?.to) ? new Date(moment.facts.to) : null;
+    const matches = b => {
+      if (subject && (String(b.data?.subject ?? '').toLowerCase() === subject || b.text.toLowerCase().includes(subject))) return true;
+      if (!to || b.data?.about !== 'absence' || !Number.isFinite(b.data?.at)) return false;
+      const then = new Date(b.data.at);
+      return then.getDay() === to.getDay() && Math.abs(then.getHours() - to.getHours()) <= 1;
+    };
+    return topBeliefs(told.filter(matches), FOLLOW_UP_LIMIT).map(b => ({ id: b.id, text: b.text }));
   }
 
   // True when the candidate is about the video or game session that is still running.
@@ -226,11 +272,19 @@ class Mind {
       same(candidate.data?.moment?.facts?.subject);
   }
 
-  // The strongest ready candidate that is not about a running video or game; skipped ones stay in the urge.
+  isOwn(candidate) { return candidate.source === 'interest' || candidate.data?.own === true; }
+  ownCapped() { return this.lastLines.slice(-LINE_MEMORY).filter(l => l.own).length >= OWN_CAP; }
+
+  // The strongest ready candidate that is not about a running video or game, not backed off after a failed
+  // compose, and not her own interest while the 1-in-5 cap is reached; skipped ones stay in the urge.
   pickReady() {
+    const capped = this.ownCapped();
+    const at = this.now();
+    const skip = c => this.aboutRunningSession(c) || (this.failBackoff.get(c.topicId)?.until ?? 0) > at ||
+      (capped && this.isOwn(c));
     const first = this.urge.ready();
-    if (!first || !this.aboutRunningSession(first)) return first;
-    return this.urge.current().filter(c => c.pull >= this.urge.threshold && !this.aboutRunningSession(c))
+    if (!first || !skip(first)) return first;
+    return this.urge.current().filter(c => c.pull >= this.urge.threshold && !skip(c))
       .sort((a, b) => b.pull - a.pull)[0] || null;
   }
 
@@ -253,9 +307,14 @@ class Mind {
     const embedding = await this.embedFn(label);
     if (resets !== this.resets) return null;
     const candidate = { label, embedding };
-    const blocked = this.store.topics({ includeSuppressed: true }).filter(t => t.suppressed)
-      .some(t => t.key === key || relatedness(candidate, t) >= NEAR_DUPLICATE);
+    const all = this.store.topics({ includeSuppressed: true });
+    const blocked = all.filter(t => t.suppressed).some(t => t.key === key || relatedness(candidate, t) >= NEAR_DUPLICATE);
     if (blocked) return null;
+    // A thought about one of her own interests ranks like the interest itself.
+    if (source === 'thinker' && all.some(t => !t.suppressed && t.kind === 'interest' && t.key.startsWith('interest:') &&
+      relatedness(candidate, t) >= OWN_MATCH)) {
+      value = SOURCE_VALUE.interest; data = { ...data, own: true };
+    }
     const topic = this.store.topic({ key, kind, label, embedding });
     if (topic.suppressed) return null;
     if ((this.composeBackoff.get(topic.id) ?? 0) > this.now()) return topic;
@@ -281,7 +340,8 @@ class Mind {
     if (this.journal?.allowed()) {
       const rows = this.journal.conversationCandidates ? this.journal.conversationCandidates() : this.journal.list(20);
       for (const row of rows) {
-        if (row.status !== 'open' || row.next_step !== 'ask_later') continue;
+        // Grounded inquiries are fed whatever their next step; the urge and composer decide whether to ask.
+        if (row.status !== 'open') continue;
         await this.feed(`inquiry:${row.id}`, JSON.stringify([row.question, row.evidence_revision || 0]), {
           kind: 'question', urgeKind: 'question', label: row.subject || row.question, content: row.question,
           value: SOURCE_VALUE.inquiry, source: 'inquiry',
@@ -298,7 +358,7 @@ class Mind {
     }
   }
 
-  async absorb(thought) {
+  async absorb(thought, answering = null) {
     const resets = this.resets;
     for (const c of thought.candidates) {
       if (resets !== this.resets) return;
@@ -306,26 +366,49 @@ class Mind {
       await this.admit({ key: `${kind}:${normalized(c.topic)}`, kind, urgeKind: c.kind, label: c.topic,
         content: c.content, value: c.value, source: 'thinker' });
     }
+    for (const g of thought.gaps || []) {
+      if (resets !== this.resets) return;
+      let gap;
+      try { gap = this.store.gap({ question: g.question, subject: g.subject, value: g.value, source: 'thinker' }); } catch { continue; }
+      // Asked, answered and dropped gaps are not offered again from a thought.
+      if (gap?.status !== 'open') continue;
+      await this.admit({ key: `gap:${gap.id}`, kind: 'question', urgeKind: 'question', label: gap.question,
+        content: gap.question, value: gap.value, source: 'gap', data: { gapId: gap.id, subject: gap.subject } });
+    }
     for (const b of thought.beliefs) {
       if (resets !== this.resets) return;
       if (SENSITIVE.test(plain(b.text))) continue;
       // A belief that only rewords a live one is skipped; the exact same text updates it.
       if (this.store.beliefs().some(x => x.text !== b.text && relatedness({ label: x.text }, { label: b.text }) >= NEAR_DUPLICATE)) continue;
-      this.store.belief({ text: b.text, data: null, confidence: b.confidence, source: b.source });
+      // Told beliefs from an answer are linked to what was asked, so later moments can build on them.
+      const link = answering && b.source === 'told' ? { about: answering.about, subject: answering.subject, at: answering.at } : null;
+      const prior = this.store.beliefs().find(x => x.text === b.text)?.data ?? null;
+      this.store.belief({ text: b.text, data: link ?? prior, confidence: b.confidence, source: b.source });
       // belief() returns a forgotten belief's tombstone unchanged; only a live belief earns a told event.
       if (b.source === 'told' && this.store.beliefs().some(x => x.text === b.text)) this.store.record('told', { text: b.text });
     }
   }
 
   topicById(id) { return this.store.topics({ includeSuppressed: true }).find(t => t.id === id) || null; }
+  gapById(id) {
+    try { return this.store.gaps().find(g => g.id === id) || null; } catch { return null; }
+  }
+  // Moves a gap only from one of the expected statuses (setGap itself has no transition guard).
+  moveGap(id, status, from = ['asked']) {
+    if (id == null) return;
+    const gap = this.gapById(id);
+    try { if (gap && from.includes(gap.status)) this.store.setGap(id, status); } catch { /* the reaction still holds */ }
+  }
 
   // A raised topic nobody answered within the reply window (or before her next line) counts as ignored.
+  // Its gap goes back to open once; asked twice and ignored again, it is dropped.
   settleIgnored(force = false) {
     const last = this.lastRaised;
     if (!last || (!force && this.now() - last.at < REPLY_WINDOW)) return;
     this.lastRaised = null;
     this.store.adjust(last.topicId, COOLED);
     this.store.record('talk', { from: 'owner', topicId: last.topicId, reaction: 'ignored', latencyMs: null });
+    if (last.gapId != null) this.moveGap(last.gapId, (this.gapById(last.gapId)?.askedCount ?? 0) >= 2 ? 'dropped' : 'open');
   }
 
   async run() {
@@ -335,9 +418,14 @@ class Mind {
     let finish; this.done = new Promise(resolve => { finish = resolve; });
     try {
       this.settleIgnored();
+      // Only an answer given before this thought started can be in it.
+      const answering = this.answering;
       const thought = await this.thinker.step();
       if (!this.enabled() || resets !== this.resets) return false;
-      if (thought) await this.absorb(thought);
+      if (thought) {
+        await this.absorb(thought, answering);
+        if (answering && this.answering === answering) this.answering = null;
+      }
       await this.feedSources();
       await this.admitMoments();
       if (this.now() < this.deferredUntil) return false;
@@ -349,15 +437,26 @@ class Mind {
       const voice = cfg.proactiveVoice === true && cfg.ttsEnabled === true && !cfg.muted;
       if (voice) this.warmVoice();
       const composer = this.composer = new AbortController();
-      const line = await composeLine({ candidate: { kind: pick.kind, topic: topic.label, content: pick.content },
+      // Follow-up facts still believed (one may have been forgotten since the moment was admitted).
+      const live = new Set(this.store.beliefs().map(b => b.id));
+      const known = (pick.data?.known || []).filter(k => live.has(k.id));
+      const line = await composeLine({ candidate: { kind: pick.kind, topic: topic.label, content: pick.content, known: known.map(k => k.text) },
         recentlySaid: this.said, language: cfg.lang || 'en', codex: this.codex, local: this.local, signal: composer.signal });
       if (this.composer === composer) this.composer = null;
       if (epoch !== this.epoch) return false;
-      // A declined line leaves the urge and is not composed again for a while; a failed compose keeps it.
-      if (line?.declined) {
+      // Both models failed: the candidate stays, but is skipped for 3 min, doubling up to 30 min.
+      if (!line) {
+        const prev = this.failBackoff.get(pick.topicId);
+        const ms = prev ? Math.min(prev.ms * 2, FAIL_BACKOFF_MAX) : FAIL_BACKOFF;
+        this.failBackoff.set(pick.topicId, { until: this.now() + ms, ms });
+        return false;
+      }
+      this.failBackoff.delete(pick.topicId);
+      // A declined line leaves the urge and is not composed again for a while.
+      if (line.declined) {
         this.urge.drop(pick.topicId); this.composeBackoff.set(pick.topicId, this.now() + COMPOSE_BACKOFF); return false;
       }
-      if (!line || !this.enabled() || !this.canRun()) return false;
+      if (!this.enabled() || !this.canRun()) return false;
       const inquiry = pick.source === 'inquiry' ? pick.data : null;
       if (inquiry && this.journal.reserveQuestion && !this.journal.reserveQuestion(inquiry.inquiryId, inquiry.revision)) {
         this.urge.drop(pick.topicId); return false;
@@ -370,7 +469,17 @@ class Mind {
       this.urge.spoke(topic.id);
       this.store.raised(topic.id);
       this.store.record('talk', { from: 'stella', topicId: topic.id, by: line.by });
-      this.lastRaised = { topicId: topic.id, replyTo, at };
+      // One gap per line: asking marks it asked, and the reply decides what happens to it next.
+      const gap = pick.data?.gapId != null ? this.gapById(pick.data.gapId) : null;
+      let gapId = null;
+      if (gap?.status === 'open') { try { this.store.setGap(gap.id, 'asked'); gapId = gap.id; } catch { /* asked anyway */ } }
+      const moment = pick.data?.moment;
+      const about = !moment ? 'other' : ABSENCE_MOMENTS.has(moment.type) ? 'absence' : moment.type === 'surfaced' ? 'session' : 'other';
+      this.lastRaised = { topicId: topic.id, replyTo, at, gapId, question: gap?.question ?? null,
+        subject: pick.data?.subject ?? moment?.facts?.subject ?? null, beliefIds: known.map(k => k.id), about,
+        ...(about === 'absence' ? { from: moment.facts.from ?? null, to: moment.facts.to ?? null } : {}) };
+      this.lastLines = [...this.lastLines, { at, own: this.isOwn(pick) }].slice(-LINE_MEMORY);
+      this.persist('lastLines', this.lastLines);
       this.lastExplanation = { at, replyTo, reason: `${REASON[pick.kind] || REASON[topic.kind] || 'I was thinking about'} ${topic.label}.` };
       this.state.lastInquiry = inquiry ? { id: inquiry.inquiryId, subject: inquiry.subject, revision: inquiry.revision, at } : null;
       if (pick.source === 'interest') this.interests?.discussed?.(pick.data.interestId);
@@ -397,18 +506,42 @@ class Mind {
     if (!reaction) return null;
     this.observe('talk', { from: 'owner', topicId: topic.id, topic: topic.label, reaction, latencyMs, words: words(text) });
     const es = this.settings().lang === 'es';
-    if (reaction === 'engaged') this.store.adjust(topic.id, ENGAGED);
-    else if (reaction === 'short') this.store.adjust(topic.id, COOLED);
-    else if (reaction === 'later') {
+    if (reaction === 'engaged' || reaction === 'short') {
+      this.store.adjust(topic.id, reaction === 'engaged' ? ENGAGED : COOLED);
+      if (last.gapId != null) this.answered(last, text);
+    } else if (reaction === 'correction') {
+      // Her line built on beliefs he says are wrong: forget them (tombstoned) and let the thinker learn what is right.
+      for (const id of last.beliefIds || []) { try { this.store.forgetBelief(id); } catch { /* keep going */ } }
+      this.moveGap(last.gapId, 'open');
+      this.thinker.trigger('answer', { correction: text });
+      return { handled: true, pursuitFeedback: true, text: es ? 'Entendido, me equivoqué.' : 'Got it, I had that wrong.' };
+    } else if (reaction === 'later') {
+      this.moveGap(last.gapId, 'open');
       this.urge.drop(topic.id); this.defer(BUSY_PAUSE);
       return { handled: true, pursuitFeedback: true, endVoice: true,
         text: es ? 'Claro. Lo dejamos para más tarde.' : 'Of course. Later, then.' };
     } else if (reaction === 'dismissed') {
       this.dismiss(topic);
+      this.moveGap(last.gapId, 'dropped', ['open', 'asked']);
       return { handled: true, pursuitFeedback: true, endVoice: true,
         text: es ? 'Entendido. No vuelvo a sacar ese tema.' : 'Got it. I won’t bring that up again.' };
     }
     return null;
+  }
+
+  // His reply to her gap question: the gap is answered, the thinker gets the answer, and a structured told event
+  // is recorded (the away period for an absence) as training data for later rhythm learning.
+  answered(last, text) {
+    this.moveGap(last.gapId, 'answered');
+    this.thinker.trigger('answer', { question: last.question, answer: text, subject: last.subject });
+    const at = this.now();
+    this.answering = { about: last.about, subject: last.subject, at: last.about === 'absence' ? (last.to ?? at) : at };
+    // Like beliefs, an answer about secrets, health or money is never stored.
+    if (SENSITIVE.test(plain(text))) return;
+    try {
+      this.store.record('told', { text, about: last.about, subject: last.subject,
+        ...(last.about === 'absence' ? { from: last.from, to: last.to } : {}) });
+    } catch { /* the thinker still has the answer */ }
   }
 
   // Suppress the topic and its near-duplicates; each suppressed topic also dismisses the interest or question it came from.
@@ -490,6 +623,10 @@ class Mind {
       this.store.clear(); this.urge.clear(); this.fed.clear(); this.composeBackoff.clear();
       this.lastRaised = null; this.lastExplanation = null; this.state.lastInquiry = null;
       this.moments = []; this.heldMoments = []; this.lastNewSubjectAt = null;
+      // Absence, sessions and line history live in memory too; the store copies were cleared above.
+      this.away = false; this.awaySince = null; this.lastSubject = null; this.lastCategory = null;
+      this.sessions = new Sessions({ now: this.now });
+      this.lastLines = []; this.failBackoff.clear(); this.answering = null;
       return { handled: true, text: 'Mind cleared.' };
     }
     return { handled: true, text: 'Use /mind, /mind suppressed, /mind restore <id>, /mind forget <belief id>, or /mind reset.' };

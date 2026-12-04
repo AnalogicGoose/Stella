@@ -64,7 +64,8 @@ test('nothing is said while canRun is false, but the event is recorded', async (
 });
 
 test('"olvídate de eso" after an interest dismisses it everywhere and it never returns', async () => {
-  const f = fixture({ cfg: { lang: 'es' }, urge: { threshold: 0.75 },
+  // Her own interests are worth 0.3 (pull 0.6), so a lower threshold lets one speak here.
+  const f = fixture({ cfg: { lang: 'es' }, urge: { threshold: 0.5 },
     interestRows: [{ id: 1, focus: 'night market', question: 'What would a night market for robots sell?', status: 'curious', mentions: 0 }] });
   assert.equal(await f.mind.run(), true);
   const { replyTo } = f.notifications[0].opts;
@@ -127,6 +128,9 @@ test('both composers failing keeps the candidate and does not throw', async () =
   assert.equal(f.notifications.length, 0);
   assert.deepEqual(f.urge.current().map(c => c.content), ['I keep thinking about lantern festival.']);
   codexUp = true;
+  // The failure backoff holds the candidate for 3 minutes.
+  assert.equal(await f.mind.run(), false);
+  f.clock.now += 3 * MINUTE;
   assert.equal(await f.mind.run(), true);
   assert.equal(f.notifications.length, 1);
 });
@@ -597,4 +601,213 @@ test('two 2-hour absences on the same day both get a spoken return question', as
   }
   assert.equal(f.notifications.length, 2);
   assert.ok(spy.candidates.every(c => 'awayMs' in JSON.parse(c.content)));
+});
+
+// --- Slice 2a: gaps, answers, corrections, priorities and backoff ---
+
+const gapThought = (question, value = 0.9, subject = null) => ({ candidates: [], beliefs: [], gaps: [{ question, subject, value }] });
+const DAY_MS = 24 * HOUR;
+const returnAfter = (f, awayMs) => { f.mind.observeIdle(400); f.clock.now += awayMs; f.mind.observeIdle(2); };
+
+test('a gap is asked once, answered, and becomes a told absence event', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  returnAfter(f, 2 * HOUR);
+  assert.equal(await f.mind.run(), true);
+  const [gap] = f.store.gaps();
+  assert.equal(gap.status, 'asked');
+  assert.equal(gap.askedCount, 1);
+  const { replyTo } = f.notifications[0].opts;
+  assert.equal(await f.mind.respond('I was at the gym, legs are dead', replyTo), null);
+  assert.equal(f.store.gaps()[0].status, 'answered');
+  const told = f.store.events({ kind: 'told' }).map(e => e.data);
+  assert.deepEqual(told, [{ text: 'I was at the gym, legs are dead', about: 'absence', subject: null,
+    from: TEN_AM - 400_000, to: TEN_AM + 2 * HOUR }]);
+  const answer = f.thinker.triggers.find(([reason]) => reason === 'answer');
+  assert.ok(answer, 'the thinker is given the answer');
+  assert.deepEqual(answer[1], { question: gap.question, answer: 'I was at the gym, legs are dead', subject: null });
+  // The told belief from the next thought is linked to that return, so a later return can build on it.
+  f.clock.now += MINUTE;
+  f.thoughts.push({ candidates: [], beliefs: [{ text: 'Goes to the gym after class', confidence: 0.8, source: 'told' }], gaps: [] });
+  await f.mind.run();
+  const belief = f.store.beliefs().find(b => b.text === 'Goes to the gym after class');
+  assert.deepEqual(belief.data, { about: 'absence', subject: null, at: TEN_AM + 2 * HOUR });
+  // Answered: never asked again.
+  assert.equal(f.store.gaps({ status: 'open' }).length, 0);
+});
+
+test('ignored twice drops the gap', async () => {
+  const f = fixture({ urge: { threshold: 0.1 } });
+  f.thoughts.push(gapThought('What game is he playing tonight?'));
+  assert.equal(await f.mind.run(), true);
+  const id = f.store.gaps()[0].id;
+  assert.equal(f.store.gaps()[0].status, 'asked');
+  f.clock.now += 10 * MINUTE;
+  await f.mind.run();
+  assert.equal(f.store.gaps()[0].status, 'open', 'the first ignore puts it back');
+  f.thoughts.push(gapThought('What game is he playing tonight?'));
+  assert.equal(await f.mind.run(), true, 'asked again');
+  assert.equal(f.store.gaps()[0].askedCount, 2);
+  f.clock.now += 10 * MINUTE;
+  await f.mind.run();
+  assert.equal(f.store.gaps()[0].status, 'dropped');
+  f.clock.now += MINUTE;
+  f.thoughts.push(gapThought('What game is he playing tonight?'));
+  assert.equal(await f.mind.run(), false);
+  assert.equal(f.notifications.length, 2, 'never offered again');
+  assert.ok(!f.urge.current().some(c => c.data?.gapId === id));
+});
+
+test('"eso no es cierto" forgets the beliefs her line used', async () => {
+  const spy = composeSpy();
+  const weekLater = TEN_AM + 7 * DAY_MS;
+  const f = fixture({ codex: spy.codex, cfg: { lang: 'es' }, start: weekLater - 2 * HOUR });
+  // Told after last week's return at this hour; the other belief has no time and must not be used.
+  const gym = f.store.belief({ text: 'Goes to the gym after class', data: { about: 'absence', subject: 'gym', at: TEN_AM },
+    confidence: 0.8, source: 'told' });
+  const tea = f.store.belief({ text: 'Likes green tea', data: null, confidence: 0.9, source: 'told' });
+  f.store.setState('lastReturnAt', weekLater - 3 * HOUR);
+  returnAfter(f, 2 * HOUR);
+  assert.equal(f.clock.now, weekLater);
+  assert.equal(await f.mind.run(), true);
+  assert.deepEqual(spy.candidates[0].known, ['Goes to the gym after class']);
+  const { replyTo } = f.notifications[0].opts;
+  const reply = await f.mind.respond('eso no es cierto', replyTo);
+  assert.equal(reply.handled, true);
+  assert.equal(reply.text, 'Entendido, me equivoqué.');
+  assert.deepEqual(f.store.beliefs().map(b => b.id), [tea.id]);
+  assert.ok(!f.store.beliefs().some(b => b.id === gym.id));
+  assert.deepEqual(f.thinker.triggers.find(([reason]) => reason === 'answer')[1], { correction: 'eso no es cierto' });
+});
+
+test('own interests are capped to 1 in 5 lines', async () => {
+  // Lines that never look alike, so no compose is declined as a repeat.
+  const NOUNS = ['amber', 'birch', 'cobalt', 'dune', 'ember', 'fjord', 'grove', 'harbor', 'iris', 'jade', 'kelp', 'lotus', 'mesa', 'nectar', 'opal'];
+  const spy = { candidates: [] };
+  spy.codex = async request => {
+    spy.candidates.push(JSON.parse(request.messages[1].content).candidate);
+    return JSON.stringify({ speak: true, message: `Musing about ${NOUNS[spy.candidates.length - 1]}.` });
+  };
+  const f = fixture({ codex: spy.codex, start: TEN_AM, urge: { threshold: 0.5 } });
+  const own = [];
+  for (let i = 0; i < 14; i++) {
+    // A fresh interest every round (pull 0.6, enough on its own here) and an owner moment every other round.
+    f.interests.rows.push({ id: i + 1, focus: `curiosity number ${i}`, question: `What about curiosity ${i}?`, status: 'curious', mentions: 0 });
+    if (i % 2 === 1) returnAfter(f, 30 * MINUTE);
+    const before = spy.candidates.length;
+    if (await f.mind.run()) own.push(spy.candidates.at(-1).kind === 'share');
+    else assert.equal(spy.candidates.length, before, 'a skipped interest is not composed');
+    f.clock.now += 2 * MINUTE;
+  }
+  assert.ok(own.filter(Boolean).length >= 2, `interest lines: ${own.join()}`);
+  for (let i = 0; i + 5 <= own.length; i++) {
+    assert.ok(own.slice(i, i + 5).filter(Boolean).length <= 1, `window at ${i}: ${own.join()}`);
+  }
+  const persisted = f.store.getState('lastLines');
+  assert.ok(Array.isArray(persisted) && persisted.length === 5);
+  assert.deepEqual(persisted.map(l => l.own), own.slice(-5));
+});
+
+test('compose failure backs off 3 min then 6 min, and resets on success', async () => {
+  let calls = 0, up = false;
+  const f = fixture({ codex: async () => {
+    calls++;
+    if (!up) throw Error('codex down');
+    return JSON.stringify({ speak: true, message: 'The lantern stalls open at dusk.' });
+  } });
+  f.thoughts.push(thought(share('lantern festival', 0.9)));
+  assert.equal(await f.mind.run(), false);
+  assert.equal(calls, 1);
+  const topicId = f.store.topics()[0].id;
+  assert.deepEqual(f.mind.failBackoff.get(topicId), { until: f.clock.now + 3 * MINUTE, ms: 3 * MINUTE });
+  f.clock.now += 3 * MINUTE - 1;
+  assert.equal(await f.mind.run(), false);
+  assert.equal(calls, 1, 'skipped while backed off');
+  assert.equal(f.urge.current().length, 1, 'the candidate stays in the urge');
+  f.clock.now += 1;
+  assert.equal(await f.mind.run(), false);
+  assert.equal(calls, 2);
+  assert.equal(f.mind.failBackoff.get(topicId).ms, 6 * MINUTE);
+  f.clock.now += 6 * MINUTE - 1;
+  assert.equal(await f.mind.run(), false);
+  assert.equal(calls, 2);
+  f.clock.now += 1;
+  up = true;
+  assert.equal(await f.mind.run(), true);
+  assert.equal(calls, 3);
+  assert.equal(f.mind.failBackoff.has(topicId), false);
+});
+
+test('compose failure backoff doubles up to 30 minutes', async () => {
+  const f = fixture({ codex: async () => { throw Error('codex down'); }, urge: { threshold: 0.01, halfLifeMs: 1e12 } });
+  f.thoughts.push(thought(share('lantern festival', 0.9)));
+  const seen = [];
+  for (let i = 0; i < 6; i++) {
+    await f.mind.run();
+    const entry = f.mind.failBackoff.get(f.store.topics()[0].id);
+    seen.push(entry.ms / MINUTE);
+    f.clock.now = entry.until;
+  }
+  assert.deepEqual(seen, [3, 6, 12, 24, 30, 30]);
+});
+
+test('an open inquiry with next_step wait is fed', async () => {
+  const f = fixture({ canRun: () => false });
+  f.journal.conversationCandidates = () => [
+    { id: 4, status: 'open', next_step: 'wait', question: 'Which renderer does the Stella overlay use?', subject: 'Stella overlay', evidence_revision: 1 },
+    { id: 5, status: 'dismissed', next_step: 'ask_later', question: 'Old question?', subject: 'old' }];
+  await f.mind.run();
+  const fed = f.urge.current().filter(c => c.source === 'inquiry');
+  assert.deepEqual(fed.map(c => c.data.inquiryId), [4]);
+  assert.equal(fed[0].content, 'Which renderer does the Stella overlay use?');
+});
+
+test('"olvídate de eso" replying to her line dismisses the topic and drops its gap', async () => {
+  const f = fixture({ cfg: { lang: 'es' }, start: TEN_AM });
+  returnAfter(f, 2 * HOUR);
+  assert.equal(await f.mind.run(), true);
+  const topic = f.store.topics()[0];
+  const { replyTo } = f.notifications[0].opts;
+  const reply = await f.mind.respond('olvídate de eso', replyTo);
+  assert.equal(reply.handled, true);
+  assert.equal(reply.text, 'Entendido. No vuelvo a sacar ese tema.');
+  assert.ok(f.store.topics({ includeSuppressed: true }).find(t => t.id === topic.id).suppressed);
+  assert.deepEqual(f.store.topics(), []);
+  assert.equal(f.store.gaps()[0].status, 'dropped');
+  assert.deepEqual(f.store.events({ kind: 'talk' }).filter(e => e.data.reaction).map(e => e.data.reaction), ['dismissed']);
+});
+
+test('"not now" keeps the gap open with no penalty', async () => {
+  const f = fixture();
+  f.thoughts.push(gapThought('What game is he playing tonight?'));
+  await f.mind.run();
+  await f.mind.respond('not now', f.notifications[0].opts.replyTo);
+  assert.equal(f.store.gaps()[0].status, 'open');
+});
+
+test('a thinker candidate about her own interest gets the interest value', async () => {
+  const f = fixture({ canRun: () => false, interestRows: [{ id: 1, focus: 'night market', question: 'What would it sell?', status: 'curious', mentions: 0 }] });
+  await f.mind.run();
+  f.thoughts.push(thought(share('night market', 0.9), share('his chess games', 0.9)));
+  await f.mind.run();
+  const byLabel = Object.fromEntries(f.urge.current().map(c => [f.mind.topicById(c.topicId).label, c]));
+  assert.equal(byLabel['his chess games'].value, 0.9);
+  const own = f.urge.current().filter(c => c.source === 'thinker' && c.value === 0.3);
+  assert.equal(own.length, 1);
+  assert.equal(own[0].data.own, true);
+});
+
+test('/mind reset clears absence and session state', () => {
+  const f = fixture({ start: TEN_AM });
+  f.mind.observeSession('lock-screen');
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  assert.equal(f.mind.away, true);
+  assert.notEqual(f.mind.sessions.current(), null);
+  f.mind.route('/mind reset');
+  assert.equal(f.mind.away, false);
+  assert.equal(f.mind.awaySince, null);
+  assert.equal(f.mind.lastSubject, null);
+  assert.equal(f.mind.lastNewSubjectAt, null);
+  assert.equal(f.mind.sessions.current(), null);
+  assert.deepEqual(f.mind.lastLines, []);
 });

@@ -119,3 +119,51 @@ test('session events are accepted', () => {
   s.record('session', { subject: 'Frieren', category: 'video', start: 1, end: 2, durationMs: 1 });
   assert.equal(s.events({ kind: 'session' }).length, 1);
 });
+
+test('a gap with an occurrence key gets its own row even for the same question', () => {
+  const s = new MindStore({ file: ':memory:' });
+  const first = s.gap({ question: 'Where was he and how did it go?', value: 0.75, source: 'moment', key: 'moment:return:1' });
+  s.setGap(first.id, 'answered');
+  const second = s.gap({ question: 'Where was he and how did it go?', value: 0.75, source: 'moment', key: 'moment:return:2' });
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.status, 'open');
+  assert.equal(second.occurrence, 'moment:return:2');
+  assert.equal(s.gap({ question: 'Where was he and how did it go?', value: 0.9, source: 'moment', key: 'moment:return:2' }).id, second.id);
+  // Gaps without a key still upsert by question and never collide with keyed rows.
+  const plain = s.gap({ question: 'Where was he and how did it go?', value: 0.5, source: 'thinker' });
+  assert.ok(![first.id, second.id].includes(plain.id));
+  assert.equal(s.gap({ question: 'where was he and how did it go?', value: 0.5, source: 'thinker' }).id, plain.id);
+});
+
+test('an existing database without the occurrence column is migrated', t => {
+  const file = path.join(t.tmpdir ?? os.tmpdir(), `mind-gaps-${process.pid}-${Date.now()}.sqlite`);
+  t.after(() => fs.rmSync(file, { force: true }));
+  const { DatabaseSync } = require('node:sqlite');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE gaps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
+    question TEXT NOT NULL, subject TEXT, value REAL NOT NULL, source TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open', asked_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, asked_at INTEGER, answered_at INTEGER);
+    INSERT INTO gaps(key,question,value,source,created_at) VALUES ('old?','Old?',0.5,'thinker',1);`);
+  old.close();
+  const s = new MindStore({ file });
+  assert.equal(s.gaps().length, 1);
+  const g = s.gap({ question: 'Old?', value: 0.5, source: 'moment', key: 'moment:x:1' });
+  assert.equal(g.occurrence, 'moment:x:1');
+  assert.equal(s.gaps().length, 2);
+  s.close();
+  // Opening again does not fail on the existing column.
+  new MindStore({ file }).close();
+});
+
+test('hasActivitySubject finds an earlier activity event by subject', () => {
+  const s = new MindStore({ file: ':memory:' });
+  assert.equal(s.hasActivitySubject('Frieren'), false);
+  s.record('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  s.record('session', { subject: 'Dandadan', durationMs: 1 });
+  s.record('activity', { app: 'code', category: 'coding' });
+  assert.equal(s.hasActivitySubject('Frieren'), true);
+  assert.equal(s.hasActivitySubject('Dandadan'), false, 'only activity events count');
+  assert.equal(s.hasActivitySubject('frieren'), false, 'exact match');
+});

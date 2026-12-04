@@ -34,7 +34,7 @@ function beliefFrom(row) {
 function gapFrom(row) {
   return row && {
     id: Number(row.id), question: row.question, subject: row.subject, value: row.value,
-    source: row.source, status: row.status, askedCount: row.asked_count,
+    source: row.source, status: row.status, askedCount: row.asked_count, occurrence: row.occurrence ?? null,
     createdAt: row.created_at, askedAt: row.asked_at, answeredAt: row.answered_at,
   };
 }
@@ -69,15 +69,26 @@ class MindStore {
         id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
         question TEXT NOT NULL, subject TEXT, value REAL NOT NULL, source TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'open', asked_count INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL, asked_at INTEGER, answered_at INTEGER);
+        created_at INTEGER NOT NULL, asked_at INTEGER, answered_at INTEGER, occurrence TEXT);
       CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT);
       `);
+    // Databases created before per-occurrence gaps lack the column.
+    if (!this.db.prepare('PRAGMA table_info(gaps)').all().some(c => c.name === 'occurrence')) {
+      this.db.exec('ALTER TABLE gaps ADD COLUMN occurrence TEXT');
+    }
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS gaps_occurrence ON gaps(occurrence)');
   }
 
   record(kind, data) {
     if (!EVENT_KINDS.includes(kind)) throw Error(`Invalid event kind: ${kind}`);
     const result = this.db.prepare('INSERT INTO events(at,kind,data) VALUES (?,?,?)').run(this.now(), kind, json(data));
     return Number(result.lastInsertRowid);
+  }
+
+  // True when an earlier activity event carried exactly this subject.
+  hasActivitySubject(subject) {
+    return this.db.prepare("SELECT 1 FROM events WHERE kind='activity' AND json_extract(data,'$.subject') = ? LIMIT 1")
+      .get(subject) !== undefined;
   }
 
   events({ since, kind, limit } = {}) {
@@ -145,7 +156,15 @@ class MindStore {
     return Number(this.db.prepare('UPDATE beliefs SET deleted=1 WHERE id=? AND deleted=0').run(id).changes) > 0;
   }
 
-  gap({ question, subject = null, value, source }) {
+  // With an occurrence key (a moment that fires again), each occurrence gets its own gap row; the same key
+  // returns that row unchanged. Without one, gaps upsert by normalized question.
+  gap({ question, subject = null, value, source, key: occurrence = null }) {
+    if (occurrence != null) {
+      this.db.prepare(`INSERT INTO gaps(key,question,subject,value,source,created_at,occurrence) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT DO NOTHING`)
+        .run(`occurrence:${occurrence}`, question, subject, value, source, this.now(), String(occurrence));
+      return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE occurrence=?').get(String(occurrence)));
+    }
     const key = normalizeQuestion(question);
     // Existing gaps are kept as they are: dropped/answered stay so, open ones keep their first wording.
     this.db.prepare(`INSERT INTO gaps(key,question,subject,value,source,created_at) VALUES (?,?,?,?,?,?)
