@@ -29,7 +29,8 @@ const SEP = /\s+[-\u2013\u2014]\s+/;
 const APP_SUFFIX = /\s+[-\u2013\u2014]\s+(?:Visual Studio Code(?: - Insiders)?|Cursor|Windsurf|Mozilla Firefox|Google Chrome|Microsoft Edge|Brave|Opera(?: GX)?|Vivaldi|Arc)\s*$/i;
 const VIDEO_SITES = /\b(?:crunchyroll|youtube|netflix|twitch)\b/i;
 const PASSWORD_APPS = /^(?:1password|bitwarden|keepass.*|lastpass)$/;
-const SENSITIVE_TITLE = /\b(?:inprivate|incognito|private browsing|bank|banco|paypal|revolut|bbva|santander|nubank|mercado pago)|\bwise\b/i;
+// Banking, private windows and password vaults (also their web vaults in a browser tab).
+const SENSITIVE_TITLE = /\b(?:inprivate|incognito|private browsing|bank|banco|paypal|revolut|bbva|santander|nubank|mercado pago|1password|bitwarden|lastpass|keepass|dashlane|proton pass)|\bwise\b/i;
 
 const normName = app => String(app ?? '').trim().toLowerCase().replace(/\.exe$/, '');
 

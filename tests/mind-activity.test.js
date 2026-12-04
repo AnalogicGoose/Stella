@@ -87,3 +87,12 @@ test('I4: in Gaming mode an unknown foreground app is a game', () => {
   assert.equal(describeActivity('Code', 'mind.js - Stella - Visual Studio Code', { gaming: true }).category, 'coding');
   assert.equal(describeActivity('chrome', 'cats - YouTube', { gaming: true }).category, 'video');
 });
+
+test('I6: browser password vaults are sensitive windows', () => {
+  for (const title of ['Bitwarden Web vault - Google Chrome', '1Password - Mozilla Firefox', 'LastPass Vault - Microsoft Edge',
+    'KeePassXC Web - Google Chrome', 'Dashlane - Google Chrome', 'Proton Pass - Google Chrome']) {
+    const d = describeActivity('chrome.exe', title);
+    assert.equal(d.title, null, title);
+    assert.equal(d.subject, null, title);
+  }
+});

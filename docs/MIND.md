@@ -40,8 +40,9 @@ private or incognito browser windows are never stored (nor used for a subject):
 only the app and category are kept for those windows. The guard matches
 bank-related words and a few payment services (bank, banco, PayPal, Revolut,
 BBVA, Santander, Nubank, Mercado Pago, Wise), the words InPrivate, incognito
-and private browsing, and the password managers 1Password, Bitwarden, KeePass
-and LastPass. It is deliberately conservative and is not a complete list.
+and private browsing, and the password managers 1Password, Bitwarden, KeePass,
+LastPass, Dashlane and Proton Pass, both as apps and as browser tabs (web
+vaults). It is deliberately conservative and is not a complete list.
 What you say is handed to the local thinker as context for a thought, but only
 its word count is stored as an event.
 
@@ -61,7 +62,11 @@ Natural-language memory commands ("remember…", "recuerda…", "forget #3",
 "olvida…", "edit memory…") go to personal memory and are never handed to the
 thinker. Beliefs that mention passwords, PINs, tokens, addresses, health,
 medical, bank or salary details (English or Spanish) are dropped before they are
-stored, and the thinker is told never to record them.
+stored, and the thinker is told never to record them. Health covers doctors,
+hospitals, dentists, therapy, pharmacies, clinics, psychologists and
+psychiatrists (also in Spanish, with or without accents). The same check applies
+to subjects: a sensitive subject (or a sensitive window title) never becomes a
+moment or a gap, and is not shared with chat as what you are doing now.
 
 Events older than 120 days are pruned (checked once a day). Gaming mode and
 fullscreen stop her from speaking but not from recording what happens: in Gaming

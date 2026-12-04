@@ -1022,3 +1022,35 @@ test('I5: 60 minutes idle during a windowed video is still not away; fullscreen 
     assert.deepEqual(f.store.events({ kind: 'presence' }), []);
   }
 });
+
+test('I6: "fui al médico" stores no told event and no told belief', async () => {
+  const f = fixture({ cfg: { lang: 'es' }, start: TEN_AM });
+  returnAfter(f, 2 * HOUR);
+  assert.equal(await f.mind.run(), true);
+  await f.mind.respond('fui al médico', f.notifications[0].opts.replyTo);
+  f.clock.now += MINUTE;
+  f.thoughts.push({ candidates: [], beliefs: [{ text: 'He went to the doctor this morning', confidence: 0.8, source: 'told' },
+    { text: 'Tiene cita con el dentista los jueves', confidence: 0.8, source: 'told' },
+    { text: 'Va a terapia los lunes', confidence: 0.8, source: 'told' }], gaps: [] });
+  await f.mind.run();
+  assert.deepEqual(f.store.events({ kind: 'told' }), []);
+  assert.deepEqual(f.store.beliefs(), []);
+});
+
+test('I6: a sensitive subject gets no moment, no gap, and is not shared with chat', async () => {
+  const f = fixture({ start: TEN_AM, canRun: () => false });
+  activity(f, 'chrome.exe', 'Medical results portal - Google Chrome');
+  assert.equal(f.mind.knowledge().now.subject, null);
+  // A video about a health subject: no new-subject moment while on it, no surfaced moment after it.
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Hospital visit vlog' });
+  for (let i = 0; i < 25; i++) { f.clock.now += MINUTE; await f.mind.run(); }
+  assert.equal(f.mind.knowledge().now.subject, null);
+  assert.equal(f.mind.knowledge().now.category, 'video');
+  activity(f, 'Code.exe', 'mind.js - Stella - Visual Studio Code');
+  f.thoughts.push(gapThought('How did the therapy session go?'), gapThought('What did the clinic say?', 0.9, 'Hospital visit'));
+  await f.mind.run(); f.clock.now += 2 * MINUTE; await f.mind.run();
+  assert.deepEqual(f.store.topics({ includeSuppressed: true }).filter(t => /Medical|Hospital/.test(t.label) || t.key.startsWith('moment:surfaced')
+    || t.key.startsWith('moment:new-subject')), []);
+  // Only the Stella working moment may have a gap; nothing about the health subjects or questions.
+  assert.deepEqual(f.store.gaps().filter(g => g.source === 'thinker' || /Medical|Hospital/.test(g.subject ?? '')), []);
+});

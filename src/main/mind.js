@@ -6,6 +6,7 @@ const { classifyReaction, standaloneReaction } = require('./mind-reactions');
 const { memoryIntent } = require('./memory-agent');
 const { composeLine } = require('./mind-voice');
 const { topBeliefs } = require('./mind-thinker');
+const { isSensitiveTitle } = require('./mind-activity');
 const { Sessions, pickMoment, strongest, NEW_SUBJECT_CATEGORIES, NEW_SUBJECT_MIN_MS } = require('./mind-moments');
 
 const MINUTE = 60_000;
@@ -65,9 +66,15 @@ const normalized = text => String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu
 const words = text => String(text).trim().split(/\s+/).filter(Boolean).length;
 const plain = text => String(text).toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 // Beliefs about secrets, health or money are never stored (checked on accent-free lowercase text).
-const SENSITIVE = /\b(?:passwords?|passcodes?|pins?|tokens?|address(?:es)?|medical|medicine|medication|health|diagnos\w*|bank\w*|salary|debts?|credit cards?|contrasenas?|clave|salud|medic\w*|banco|bancari\w*|deudas?|sueldo|direccion)\b/;
+const SENSITIVE = new RegExp(String.raw`\b(?:passwords?|passcodes?|pins?|tokens?|address(?:es)?|medical|medicine|medication|health|` +
+  String.raw`diagnos\w*|bank\w*|salary|debts?|credit cards?|contrasenas?|clave|salud|medic\w*|banco|bancari\w*|deudas?|sueldo|` +
+  String.raw`direccion|doctors?|hospitals?|hospital(?:es)?|dentists?|dentistas?|therap(?:y|ies|ists?)|terapias?|terapeutas?|` +
+  String.raw`pharmac(?:y|ies|ists?)|farmacias?|clinics?|clinicas?|psycholog\w*|psicolog\w*|psychiatr\w*|psiquiatr\w*)\b`);
 // Natural-language memory commands belong to personal memory, never to the mind's thinker.
 const SIMPLE_MEMORY = /^(?:(?:forget|olvida)(?: memory| recuerdo)?\s+#?\d+|edit memory\s+#?\d+\s*:|edita recuerdo\s+#?\d+\s*:|recall\s|recuerda sobre\s|remember\b|recuerda\b|olvida\b|forget\b)/i;
+// A subject (a window title part or a gap's subject) about health, money or secrets never becomes a moment, gap or chat context.
+const sensitiveSubject = text => typeof text === 'string' && text.trim() !== '' &&
+  (SENSITIVE.test(plain(text)) || isSensitiveTitle(null, text));
 const isMemoryCommand = text => SIMPLE_MEMORY.test(plain(text).trim()) || memoryIntent(text) === true;
 
 // Stella's mind: events in, topics and beliefs learned, and she speaks when the urge is strong enough.
@@ -175,9 +182,15 @@ class Mind {
     const at = this.now();
     const closed = this.endSession(this.sessions.activity({ subject, category }));
     const moments = [pickMoment({ kind: 'surfaced', session: closed })];
-    this.pendingSubject = subject && !known && NEW_SUBJECT_CATEGORIES.has(category) ? { subject, at } : null;
-    if (subject) moments.push(pickMoment({ kind: 'working', subject, project: this.project() }));
-    this.moments.push(...moments.filter(Boolean));
+    const allowed = subject && !sensitiveSubject(subject);
+    this.pendingSubject = allowed && !known && NEW_SUBJECT_CATEGORIES.has(category) ? { subject, at } : null;
+    if (allowed) moments.push(pickMoment({ kind: 'working', subject, project: this.project() }));
+    this.addMoments(this.moments, moments);
+  }
+
+  // Moments about a sensitive subject are never kept.
+  addMoments(list, moments) {
+    list.push(...moments.filter(m => m && !sensitiveSubject(m.facts?.subject)));
   }
 
   // The pending new subject becomes a moment once he has stayed on it for NEW_SUBJECT_MIN_MS (at most once an hour).
@@ -193,7 +206,7 @@ class Mind {
       durationMs: at - session.start, known: false, lastNewSubjectAt: this.lastNewSubjectAt, at });
     if (!fresh) return;
     this.lastNewSubjectAt = at; this.persist('lastNewSubjectAt', at);
-    this.moments.push(fresh);
+    this.addMoments(this.moments, [fresh]);
   }
 
   endSession(closed) {
@@ -210,8 +223,7 @@ class Mind {
     const closed = this.endSession(this.sessions.pause(this.awaySince));
     this.lastSubject = null;
     // He is not at the desktop yet: surfacing from that session waits for the return.
-    const surfaced = pickMoment({ kind: 'surfaced', session: closed });
-    if (surfaced) this.heldMoments.push(surfaced);
+    this.addMoments(this.heldMoments, [pickMoment({ kind: 'surfaced', session: closed })]);
   }
 
   // No input while watching a video, playing, in fullscreen or in Gaming mode is not an absence; for a windowed
@@ -252,7 +264,7 @@ class Mind {
     const moment = pickMoment({ kind: 'return', awayMs, at, lastReturnAt });
     // The away period, for the told event if he answers.
     if (moment) moment.facts = { ...moment.facts, from, to: at };
-    this.moments.push(...held, ...[moment].filter(Boolean));
+    this.addMoments(this.moments, [...held, moment]);
     this.persist('lastReturnAt', at);
   }
 
@@ -402,6 +414,7 @@ class Mind {
     }
     for (const g of thought.gaps || []) {
       if (resets !== this.resets) return;
+      if (sensitiveSubject(g.question) || sensitiveSubject(g.subject)) continue;
       let gap;
       try { gap = this.store.gap({ question: g.question, subject: g.subject, value: g.value, source: 'thinker' }); } catch { continue; }
       // Asked, answered and dropped gaps are not offered again from a thought.
@@ -654,7 +667,7 @@ class Mind {
       labels = this.store.topics({ includeSuppressed: true }).filter(t => t.suppressed).map(t => t.label);
     } catch { return null; }
     const session = this.sessions.current();
-    const now = session ? { subject: session.subject, category: session.category,
+    const now = session ? { subject: sensitiveSubject(session.subject) ? null : session.subject, category: session.category,
       sinceMin: Math.max(0, Math.round((this.now() - session.start) / MINUTE)) } : null;
     if (!now && !beliefs.length && !questions.length && !labels.length) return null;
     const result = { now, beliefs,
