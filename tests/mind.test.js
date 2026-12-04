@@ -1081,3 +1081,25 @@ test('I7: "eso no es cierto, fui a clase" forgets the gym belief and answers the
   assert.equal(answer.correction, 'eso no es cierto, fui a clase');
   assert.ok('subject' in answer);
 });
+
+test('I8: a shutdown overnight ends in a long return on the first input after startup', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stella-mind-'));
+  t.after(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } });
+  const file = path.join(dir, 'mind.sqlite');
+  const night = new Date(2026, 11, 3, 23, 0, 0).getTime();
+  const morning = new Date(2026, 11, 4, 8, 0, 0).getTime();
+  const a = fixture({ file, start: night });
+  a.store.setState('lastReturnAt', night - HOUR);
+  a.mind.observeIdle(10);
+  a.mind.close(); a.store.close();
+  const b = fixture({ file, start: morning, canRun: () => false });
+  try {
+    assert.equal(b.mind.away, true);
+    b.mind.observeIdle(2);
+    await b.mind.run();
+    const moments = momentsIn(b.urge);
+    assert.deepEqual(moments.map(m => m.type), ['long-return']);
+    assert.equal(moments[0].facts.awayMs, morning - night);
+    assert.equal(b.store.getState('awaySince'), null);
+  } finally { b.mind.close(); b.store.close(); }
+});

@@ -126,7 +126,12 @@ class Mind {
   defer(minutes = 60) {
     this.deferredUntil = Math.max(this.deferredUntil, this.now() + Math.max(0, Math.min(60, minutes)) * MINUTE);
   }
-  close() { this.closed = true; this.cancel(); }
+  close() {
+    // Quitting (often a shutdown overnight) starts an absence unless one is already running; after the next
+    // startup the first idle poll under 5 minutes ends it in a return.
+    if (this.awaySince == null && this.enabled()) { this.awaySince = this.now(); this.persist('awaySince', this.awaySince); }
+    this.closed = true; this.cancel();
+  }
 
   restore(key) {
     try { const value = this.store.getState(key); return Number.isFinite(value) ? value : null; } catch { return null; }
