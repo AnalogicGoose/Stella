@@ -677,7 +677,9 @@ test('"eso no es cierto" forgets the beliefs her line used', async () => {
   assert.equal(reply.text, 'Entendido, me equivoqué.');
   assert.deepEqual(f.store.beliefs().map(b => b.id), [tea.id]);
   assert.ok(!f.store.beliefs().some(b => b.id === gym.id));
-  assert.deepEqual(f.thinker.triggers.find(([reason]) => reason === 'answer')[1], { correction: 'eso no es cierto' });
+  // Every correction trigger says what was asked and about what.
+  assert.deepEqual(f.thinker.triggers.find(([reason]) => reason === 'answer')[1],
+    { correction: 'eso no es cierto', question: f.store.gaps()[0].question, subject: null });
 });
 
 test('own interests are capped to 1 in 5 lines', async () => {
@@ -1053,4 +1055,29 @@ test('I6: a sensitive subject gets no moment, no gap, and is not shared with cha
     || t.key.startsWith('moment:new-subject')), []);
   // Only the Stella working moment may have a gap; nothing about the health subjects or questions.
   assert.deepEqual(f.store.gaps().filter(g => g.source === 'thinker' || /Medical|Hospital/.test(g.subject ?? '')), []);
+});
+
+test('I7: "eso no es cierto, fui a clase" forgets the gym belief and answers the gap with the rest', async () => {
+  const spy = composeSpy();
+  const weekLater = TEN_AM + 7 * DAY_MS;
+  const f = fixture({ codex: spy.codex, cfg: { lang: 'es' }, start: weekLater - 2 * HOUR });
+  const gym = f.store.belief({ text: 'Goes to the gym after class', data: { about: 'absence', subject: 'gym', at: TEN_AM },
+    confidence: 0.8, source: 'told' });
+  f.store.setState('lastReturnAt', weekLater - 3 * HOUR);
+  returnAfter(f, 2 * HOUR);
+  assert.equal(await f.mind.run(), true);
+  assert.deepEqual(spy.candidates[0].known, ['Goes to the gym after class']);
+  const [gap] = f.store.gaps();
+  await f.mind.respond('eso no es cierto, fui a clase', f.notifications[0].opts.replyTo);
+  assert.ok(!f.store.beliefs().some(b => b.id === gym.id), 'the gym belief is forgotten');
+  assert.equal(f.store.getGap(gap.id).status, 'answered');
+  const told = f.store.events({ kind: 'told' }).map(e => e.data);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].text, 'fui a clase');
+  assert.equal(told[0].about, 'absence');
+  const answer = f.thinker.triggers.filter(([reason]) => reason === 'answer').at(-1)[1];
+  assert.equal(answer.answer, 'fui a clase');
+  assert.equal(answer.question, gap.question);
+  assert.equal(answer.correction, 'eso no es cierto, fui a clase');
+  assert.ok('subject' in answer);
 });

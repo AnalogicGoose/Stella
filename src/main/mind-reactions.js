@@ -68,6 +68,8 @@ const standalone = phrase =>
 const CORRECTION_PHRASE = "(?:(?:that'?s|that is|it'?s|it is) (?:wrong|not true|incorrect|not right)|not quite|" +
   'eso no es (?:cierto|verdad|asi)|no es asi|te equivocas|estas equivocad[oa]|eso es falso)';
 const CORRECTION = new RegExp(String.raw`^(?:${FILLER}[,.!\s]+)*${CORRECTION_PHRASE}[.!\s]*$`);
+// A correction phrase that opens a longer reply ("eso no es cierto, fui a clase"): the phrase, then punctuation and a space.
+const CORRECTION_PREFIX = new RegExp(String.raw`^((?:${FILLER}[,.!\s]+)*${CORRECTION_PHRASE})[,.!;:]*\s+(?=\S)`);
 const STANDALONE_LATER = standalone(LATER_PHRASE);
 const STANDALONE_REACTION = standalone(`(?:${DISMISS_PHRASE}|${LATER_PHRASE})`);
 
@@ -129,4 +131,16 @@ function standaloneReaction(text) {
   return STANDALONE_LATER.test(norm) ? 'later' : null;
 }
 
-module.exports = { classifyReaction, standaloneReaction, DISMISS_PROTOTYPES };
+// The rest of a reply that starts with a correction phrase and goes on, in the reply's own wording; otherwise null.
+function correctionRest(text) {
+  if (typeof text !== 'string' || isCommand(text)) return null;
+  const trimmed = text.trim();
+  const match = CORRECTION_PREFIX.exec(normalize(trimmed));
+  if (!match) return null;
+  // Normalizing only strips accents and lowercases, so whitespace-separated words line up with the original.
+  const skip = match[1].split(/\s+/).filter(Boolean).length;
+  const rest = trimmed.split(/\s+/).slice(skip).join(' ').trim();
+  return rest || null;
+}
+
+module.exports = { classifyReaction, standaloneReaction, correctionRest, DISMISS_PROTOTYPES };

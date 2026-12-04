@@ -2,7 +2,7 @@
 const { createHash } = require('node:crypto');
 const { permissions } = require('./pc-context');
 const { embed, relatedness } = require('./mind-embed');
-const { classifyReaction, standaloneReaction } = require('./mind-reactions');
+const { classifyReaction, standaloneReaction, correctionRest } = require('./mind-reactions');
 const { memoryIntent } = require('./memory-agent');
 const { composeLine } = require('./mind-voice');
 const { topBeliefs } = require('./mind-thinker');
@@ -571,6 +571,17 @@ class Mind {
     if (!topic) return null;
     const reaction = matches ? await classifyReaction({ text, latencyMs, embedFn: this.embedFn }) : standaloneReaction(text);
     if (!reaction) return null;
+    // "eso no es cierto, fui a clase": a correction, then the real answer. The beliefs her line used are forgotten
+    // and the rest answers her question like an engaged reply.
+    const rest = matches && ['engaged', 'short', 'correction'].includes(reaction) ? correctionRest(text) : null;
+    if (rest) {
+      this.observe('talk', { from: 'owner', topicId: topic.id, topic: topic.label, reaction: 'correction', latencyMs, words: words(text) });
+      this.forgetUsed(last);
+      this.store.adjust(topic.id, ENGAGED);
+      if (last.gapId != null) this.answered(last, rest, { correction: text });
+      else this.thinker.trigger('answer', { correction: text, question: last.question, subject: last.subject });
+      return null;
+    }
     this.observe('talk', { from: 'owner', topicId: topic.id, topic: topic.label, reaction, latencyMs, words: words(text) });
     const es = this.settings().lang === 'es';
     if (reaction === 'engaged' || reaction === 'short') {
@@ -578,9 +589,9 @@ class Mind {
       if (last.gapId != null) this.answered(last, text);
     } else if (reaction === 'correction') {
       // Her line built on beliefs he says are wrong: forget them (tombstoned) and let the thinker learn what is right.
-      for (const id of last.beliefIds || []) { try { this.store.forgetBelief(id); } catch { /* keep going */ } }
+      this.forgetUsed(last);
       this.moveGap(last.gapId, 'open');
-      this.thinker.trigger('answer', { correction: text });
+      this.thinker.trigger('answer', { correction: text, question: last.question, subject: last.subject });
       return { handled: true, pursuitFeedback: true, text: es ? 'Entendido, me equivoqué.' : 'Got it, I had that wrong.' };
     } else if (reaction === 'later') {
       // "Later" carries no penalty: the ask it answered is undone.
@@ -599,9 +610,9 @@ class Mind {
 
   // His reply to her gap question: the gap is answered, the thinker gets the answer, and a structured told event
   // is recorded (the away period for an absence) as training data for later rhythm learning.
-  answered(last, text) {
+  answered(last, text, extra = {}) {
     this.moveGap(last.gapId, 'answered');
-    this.thinker.trigger('answer', { question: last.question, answer: text, subject: last.subject });
+    this.thinker.trigger('answer', { question: last.question, answer: text, subject: last.subject, ...extra });
     const at = this.now();
     this.answering = { about: last.about, subject: last.subject, at: last.about === 'absence' ? (last.to ?? at) : at };
     // Like beliefs, an answer about secrets, health or money is never stored.
@@ -610,6 +621,11 @@ class Mind {
       this.store.record('told', { text, about: last.about, subject: last.subject,
         ...(last.about === 'absence' ? { from: last.from, to: last.to } : {}) });
     } catch { /* the thinker still has the answer */ }
+  }
+
+  // The beliefs her line built on, which he said are wrong (tombstoned, never relearned from the same text).
+  forgetUsed(last) {
+    for (const id of last.beliefIds || []) { try { this.store.forgetBelief(id); } catch { /* keep going */ } }
   }
 
   // Suppress the topic and its near-duplicates; each suppressed topic also dismisses the interest or question it came from.
