@@ -181,6 +181,10 @@ class MindStore {
     return rows.map(gapFrom);
   }
 
+  getGap(id) {
+    return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE id=?').get(id)) ?? null;
+  }
+
   setGap(id, status) {
     if (!GAP_STATUSES.includes(status)) throw Error(`Invalid gap status: ${status}`);
     const at = this.now();

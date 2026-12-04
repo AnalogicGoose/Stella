@@ -695,8 +695,11 @@ test('own interests are capped to 1 in 5 lines', async () => {
     f.interests.rows.push({ id: i + 1, focus: `curiosity number ${i}`, question: `What about curiosity ${i}?`, status: 'curious', mentions: 0 });
     if (i % 2 === 1) returnAfter(f, 30 * MINUTE);
     const before = spy.candidates.length;
-    if (await f.mind.run()) own.push(spy.candidates.at(-1).kind === 'share');
-    else assert.equal(spy.candidates.length, before, 'a skipped interest is not composed');
+    if (await f.mind.run()) {
+      own.push(spy.candidates.at(-1).kind === 'share');
+      // He answers her return questions, so the next line need not wait out the reply window.
+      if (f.mind.lastRaised?.moment) await f.mind.respond('I was out for a walk in the park', f.mind.lastRaised.replyTo);
+    } else assert.equal(spy.candidates.length, before, 'a skipped interest is not composed');
     f.clock.now += 2 * MINUTE;
   }
   assert.ok(own.filter(Boolean).length >= 2, `interest lines: ${own.join()}`);
@@ -882,4 +885,26 @@ test('knowledge marks suppressed labels as avoid', () => {
   assert.deepEqual(k.avoid, { note: 'never bring these up', labels: ['night market'] });
   assert.deepEqual(k.now, { subject: 'Frieren', category: 'video', sinceMin: 25 });
   assert.deepEqual(k.beliefs, [{ text: 'He likes anime.', how: 'told' }]);
+});
+
+// --- Final review fixes ---
+
+test('I1: a second ready line waits while his answer to her question can still arrive', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  returnAfter(f, 2 * HOUR);
+  assert.equal(await f.mind.run(), true);
+  const first = f.notifications[0].opts.replyTo;
+  const [gap] = f.store.gaps();
+  f.clock.now += 50_000;
+  f.thoughts.push(thought(share('lantern festival', 0.9)));
+  assert.equal(await f.mind.run(), false, 'no second line inside the reply window');
+  assert.equal(f.notifications.length, 1);
+  f.clock.now += 3 * MINUTE - 50_000;
+  assert.equal(await f.mind.respond('I was out at the gym with friends', first), null);
+  assert.equal(f.store.getGap(gap.id).status, 'answered');
+  const told = f.store.events({ kind: 'told' }).map(e => e.data);
+  assert.equal(told.length, 1);
+  assert.equal(told[0].text, 'I was out at the gym with friends');
+  assert.equal(told[0].about, 'absence');
 });

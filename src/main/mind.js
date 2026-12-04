@@ -426,6 +426,11 @@ class Mind {
     if (last.gapId != null) this.moveGap(last.gapId, (this.gapById(last.gapId)?.askedCount ?? 0) >= 2 ? 'dropped' : 'open');
   }
 
+  awaitingAnswer() {
+    const last = this.lastRaised;
+    return Boolean(last && (last.gapId != null || last.moment) && this.now() - last.at < REPLY_WINDOW);
+  }
+
   async run() {
     if (!this.enabled() || this.busy) return false;
     this.busy = true;
@@ -445,6 +450,9 @@ class Mind {
       await this.feedSources();
       await this.admitMoments();
       if (this.now() < this.deferredUntil) return false;
+      // While her question (a gap or a moment) can still be answered, she says nothing new: the window ends
+      // when he replies (respond clears lastRaised) or when it expires (settleIgnored).
+      if (this.awaitingAnswer()) return false;
       const pick = this.pickReady();
       if (!pick || !this.canRun()) return false;
       const topic = this.topicById(pick.topicId);
@@ -491,7 +499,7 @@ class Mind {
       if (gap?.status === 'open') { try { this.store.setGap(gap.id, 'asked'); gapId = gap.id; } catch { /* asked anyway */ } }
       const moment = pick.data?.moment;
       const about = !moment ? 'other' : ABSENCE_MOMENTS.has(moment.type) ? 'absence' : moment.type === 'surfaced' ? 'session' : 'other';
-      this.lastRaised = { topicId: topic.id, replyTo, at, gapId, question: gap?.question ?? null,
+      this.lastRaised = { topicId: topic.id, replyTo, at, gapId, moment: Boolean(moment), question: gap?.question ?? null,
         subject: pick.data?.subject ?? moment?.facts?.subject ?? null, beliefIds: known.map(k => k.id), about,
         ...(about === 'absence' ? { from: moment.facts.from ?? null, to: moment.facts.to ?? null } : {}) };
       this.lastLines = [...this.lastLines, { at, own: this.isOwn(pick) }].slice(-LINE_MEMORY);
