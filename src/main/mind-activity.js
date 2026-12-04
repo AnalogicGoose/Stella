@@ -51,8 +51,10 @@ function subjectFrom(name, category, title) {
   if (BY_APP.get(name) === 'coding' && category === 'coding' && !TERMINALS.has(name)) {
     if (parts.length >= 2) return parts[parts.length - 1];
   } else if (TERMINALS.has(name)) {
-    if (/[A-Za-z]:[\\/]|^[\\/~]/.test(clean)) {
-      const last = clean.split(/[\\/]/).map(p => p.trim()).filter(Boolean).pop();
+    // A PowerShell prompt title, "PS C:\dev\Stella>", is the folder too.
+    const folder = clean.replace(/^PS\s+/i, '').replace(/>\s*$/, '');
+    if (/[A-Za-z]:[\\/]|^[\\/~]/.test(folder)) {
+      const last = folder.split(/[\\/]/).map(p => p.trim()).filter(Boolean).pop();
       if (last && !/\.exe$/i.test(last)) return last;
     }
   } else if (BROWSERS.has(name) && title !== clean) {

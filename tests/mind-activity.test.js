@@ -96,3 +96,8 @@ test('I6: browser password vaults are sensitive windows', () => {
     assert.equal(d.subject, null, title);
   }
 });
+
+test('minor 7: a PowerShell prompt title gives the folder as the subject', () => {
+  assert.equal(describeActivity('WindowsTerminal.exe', 'PS C:\\Users\\gabri\\OneDrive\\Documentos\\ChatGPT\\Stella>').subject, 'Stella');
+  assert.equal(describeActivity('pwsh.exe', 'PS C:\\dev\\proj> ').subject, 'proj');
+});

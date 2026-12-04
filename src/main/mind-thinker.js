@@ -78,7 +78,8 @@ class Thinker {
       now: ctx.session ?? null,
       triggers: triggers.map(([reason, detail]) => detail === undefined ? { reason } : { reason, detail }),
       events: store.events({ limit: EVENT_LIMIT }).map(({ at, kind, data }) => ({ at, kind, data })),
-      topics: all.filter(t => !t.suppressed).sort((a, b) => b.weight - a.weight).slice(0, TOPIC_LIMIT)
+      // Moment topics are one-off questions that already travel with their moment; they are not topics to think about.
+      topics: all.filter(t => !t.suppressed && !t.key.startsWith('moment:')).sort((a, b) => b.weight - a.weight).slice(0, TOPIC_LIMIT)
         .map(t => ({ label: t.label, kind: t.kind, weight: t.weight })),
       suppressed: all.filter(t => t.suppressed).map(t => t.label),
       beliefs: topBeliefs(store.beliefs(), BELIEF_LIMIT).map(b => ({ text: b.text, confidence: b.confidence, source: b.source })),

@@ -6,6 +6,7 @@ const path = require('node:path');
 
 const DAY = 86_400_000;
 const EVENT_RETENTION_DAYS = 120;
+const MOMENT_GAP_RETENTION_DAYS = 7;
 const EVENT_KINDS = ['presence', 'activity', 'talk', 'told', 'session'];
 const TOPIC_KINDS = ['interest', 'habit', 'question', 'project', 'share', 'want', 'activity'];
 const GAP_STATUSES = ['open', 'asked', 'answered', 'dropped'];
@@ -214,8 +215,14 @@ class MindStore {
       .run(key, json(value));
   }
 
+  // Events and settled (answered or dropped) gaps are kept 120 days; moment gaps, bound to one occurrence, 7 days.
+  // Returns the number of events deleted.
   prune() {
-    const cutoff = this.now() - EVENT_RETENTION_DAYS * DAY;
+    const now = this.now();
+    const cutoff = now - EVENT_RETENTION_DAYS * DAY;
+    this.db.prepare(`DELETE FROM gaps WHERE status IN ('answered','dropped')
+      AND COALESCE(answered_at, asked_at, created_at) < ?`).run(cutoff);
+    this.db.prepare("DELETE FROM gaps WHERE source='moment' AND created_at < ?").run(now - MOMENT_GAP_RETENTION_DAYS * DAY);
     return Number(this.db.prepare('DELETE FROM events WHERE at < ?').run(cutoff).changes);
   }
 

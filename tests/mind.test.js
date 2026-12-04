@@ -198,7 +198,8 @@ test('route answers /mind, natural questions and /mind reset', async () => {
   const f = fixture();
   f.thoughts.push({ candidates: [share('lantern festival', 0.2)], beliefs: [{ text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' }], gaps: [] });
   await f.mind.run();
-  assert.equal(f.store.events({ kind: 'told' }).length, 1);
+  // A told belief records no told event of its own; only an answer to her question does.
+  assert.equal(f.store.events({ kind: 'told' }).length, 0);
   assert.match(f.mind.route('/mind').text, /lantern festival/);
   assert.match(f.mind.route('What do you know about me?').text, /gym on Mondays/);
   assert.match(f.mind.route("What's on your mind?").text, /lantern festival/);
@@ -208,16 +209,16 @@ test('route answers /mind, natural questions and /mind reset', async () => {
   assert.deepEqual(f.urge.current(), []);
 });
 
-test('a forgotten told belief fed again records no new told event', async () => {
+test('told beliefs record no told events, and a forgotten one fed again stays forgotten', async () => {
   const f = fixture();
   const belief = { text: 'He goes to the gym on Mondays.', confidence: 0.8, source: 'told' };
   f.thoughts.push({ candidates: [], beliefs: [belief], gaps: [] });
   await f.mind.run();
-  assert.equal(f.store.events({ kind: 'told' }).length, 1);
+  assert.equal(f.store.beliefs().length, 1);
   f.store.forgetBelief(f.store.beliefs()[0].id);
   f.thoughts.push({ candidates: [], beliefs: [belief], gaps: [] });
   await f.mind.run();
-  assert.equal(f.store.events({ kind: 'told' }).length, 1);
+  assert.deepEqual(f.store.events({ kind: 'told' }), []);
   assert.deepEqual(f.store.beliefs(), []);
 });
 
@@ -834,14 +835,17 @@ test('"later" undoes the ask, so one later ignore does not drop the gap', async 
   assert.equal(gap.askedCount, 1);
 });
 
-test('unspoken moment gaps older than a day are dropped', async () => {
-  const f = fixture({ start: TEN_AM, canRun: () => false });
+test('an ignored moment gap older than a day is dropped', async () => {
+  const f = fixture({ start: TEN_AM });
   returnAfter(f, 2 * HOUR);
-  await f.mind.run();
+  assert.equal(await f.mind.run(), true);
   const thinkerGap = f.store.gap({ question: 'What game is he playing?', value: 0.5, source: 'thinker' });
+  // Ignored: back to open, but its moment has passed and it is never asked again.
+  f.clock.now += 10 * MINUTE;
+  await f.mind.run();
   const [moment] = f.store.gaps().filter(g => g.source === 'moment');
   assert.equal(moment.status, 'open');
-  f.clock.now += DAY_MS - 1;
+  f.clock.now += DAY_MS - 10 * MINUTE - 1;
   await f.mind.run();
   assert.equal(f.store.gaps().find(g => g.id === moment.id).status, 'open', 'not yet a day old');
   f.clock.now += 2;
@@ -1102,4 +1106,69 @@ test('I8: a shutdown overnight ends in a long return on the first input after st
     assert.equal(moments[0].facts.awayMs, morning - night);
     assert.equal(b.store.getState('awaySince'), null);
   } finally { b.mind.close(); b.store.close(); }
+});
+
+test('minor 1: moment topics are left out of what is on her mind', async () => {
+  const f = fixture({ start: TEN_AM, canRun: () => false });
+  returnAfter(f, 2 * HOUR);
+  f.thoughts.push(thought(share('lantern festival', 0.9)));
+  await f.mind.run();
+  assert.ok(f.store.topics().some(t => t.key.startsWith('moment:')), 'the moment topic exists');
+  const text = f.mind.route("what's on your mind?").text;
+  assert.match(text, /lantern festival/);
+  assert.doesNotMatch(text, /Where was he|How has he been/);
+});
+
+test('minor 2: a moment gets its gap only when its line is spoken', async () => {
+  let allowed = false;
+  const f = fixture({ start: TEN_AM, canRun: () => allowed });
+  returnAfter(f, 2 * HOUR);
+  await f.mind.run();
+  assert.equal(momentsIn(f.urge).length, 1);
+  assert.deepEqual(f.store.gaps(), [], 'no gap while the moment waits');
+  allowed = true;
+  assert.equal(await f.mind.run(), true);
+  const gaps = f.store.gaps();
+  assert.equal(gaps.length, 1);
+  assert.deepEqual([gaps[0].source, gaps[0].status, gaps[0].askedCount], ['moment', 'asked', 1]);
+  assert.equal(f.mind.lastRaised.gapId, gaps[0].id);
+});
+
+test('minor 3: one structured told event per answer, with the session for a surfaced moment', async () => {
+  const f = fixture({ start: TEN_AM });
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  f.clock.now += 45 * MINUTE;
+  f.mind.observe('activity', { app: 'code', category: 'coding', subject: 'Blender' });
+  assert.equal(await f.mind.run(), true);
+  await f.mind.respond('It was great, the ending made me cry', f.notifications[0].opts.replyTo);
+  f.clock.now += MINUTE;
+  f.thoughts.push({ candidates: [], beliefs: [{ text: 'He loves Frieren', confidence: 0.9, source: 'told' },
+    { text: 'Sad endings move him', confidence: 0.7, source: 'told' }], gaps: [] });
+  await f.mind.run();
+  assert.equal(f.store.beliefs().length, 2);
+  const told = f.store.events({ kind: 'told' }).map(e => e.data);
+  assert.deepEqual(told, [{ text: 'It was great, the ending made me cry', about: 'session', subject: 'Frieren',
+    from: null, to: null, start: TEN_AM, end: TEN_AM + 45 * MINUTE, category: 'video' }]);
+});
+
+test('minor 4: moment facts for the composer carry local time and minutes, never raw epochs', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  returnAfter(f, 2 * HOUR);
+  assert.equal(await f.mind.run(), true);
+  const facts = JSON.parse(spy.candidates[0].content);
+  assert.equal(facts.localTime, 'Thursday 12:00');
+  assert.equal(facts.minutesAway, Math.round((2 * HOUR + 400_000) / MINUTE));
+  for (const key of ['at', 'from', 'to', 'start', 'end']) assert.ok(!(key in facts), key);
+  const { replyTo } = f.notifications[0].opts;
+  await f.mind.respond('I was out', replyTo);
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  f.clock.now += 30 * MINUTE;
+  f.mind.observe('activity', { app: 'code', category: 'coding', subject: 'Blender' });
+  assert.equal(await f.mind.run(), true);
+  const session = JSON.parse(spy.candidates.at(-1).content);
+  assert.equal(session.subject, 'Frieren');
+  assert.equal(session.minutes, 30);
+  assert.equal(session.localTime, 'Thursday 12:30');
+  for (const key of ['at', 'from', 'to', 'start', 'end']) assert.ok(!(key in session), key);
 });

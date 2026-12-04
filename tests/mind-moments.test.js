@@ -31,9 +31,9 @@ test('moments carry key, question and facts', () => {
   assert.equal(r.question, 'Where was he and how did it go?');
   assert.deepEqual(r.facts, { awayMs: 2 * H, at });
   assert.equal(r.key, `moment:return:2026-12-03:${at}`);
-  const s = pickMoment({ kind: 'surfaced', session: { subject: 'Frieren', category: 'gaming', durationMs: 20 * M } });
+  const s = pickMoment({ kind: 'surfaced', session: { subject: 'Frieren', category: 'gaming', start: at - 20 * M, end: at, durationMs: 20 * M } });
   assert.equal(s.key, 'moment:surfaced:Frieren'); assert.equal(s.question, 'How was Frieren?');
-  assert.deepEqual(s.facts, { subject: 'Frieren', durationMs: 20 * M }); });
+  assert.deepEqual(s.facts, { subject: 'Frieren', durationMs: 20 * M, category: 'gaming', start: at - 20 * M, end: at }); });
 test('a 45-minute video session surfaces; a 10-minute one does not', () => {
   assert.equal(pickMoment({ kind: 'surfaced', session: { subject: 'Frieren', category: 'video', durationMs: 45 * M } }).value, 0.6);
   assert.equal(pickMoment({ kind: 'surfaced', session: { subject: 'x', category: 'video', durationMs: 10 * M } }), null);

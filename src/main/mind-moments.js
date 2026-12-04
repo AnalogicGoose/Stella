@@ -96,7 +96,7 @@ function pickMoment(input) {
         ...MOMENT_SURFACED,
         key: `moment:surfaced:${s.subject}`,
         question: `How was ${s.subject}?`,
-        facts: { subject: s.subject, durationMs: s.durationMs },
+        facts: { subject: s.subject, durationMs: s.durationMs, category: s.category, start: s.start, end: s.end },
       };
     }
     case 'subject': {

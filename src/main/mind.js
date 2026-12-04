@@ -47,7 +47,7 @@ const FOLLOW_UP_LIMIT = 2;
 // What she knows, shared with her normal chat: its own byte cap and the top beliefs it lists.
 const KNOWLEDGE_BYTES = 1500;
 const KNOWLEDGE_BELIEFS = 15;
-const ABSENCE_MOMENTS =new Set(['return', 'long-return']);
+const ABSENCE_MOMENTS = new Set(['return', 'long-return']);
 // A moment gap never asked within a day is stale: its moment has passed.
 const MOMENT_GAP_TTL = DAY;
 // Thinker candidate kinds mapped onto stored topic kinds.
@@ -61,6 +61,12 @@ const REASON = {
   interest: 'I was curious about', activity: 'I noticed', habit: 'I noticed a habit:',
 };
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// Weekday and local HH:MM, so the composer never sees raw epoch values.
+const localTime = at => {
+  const d = new Date(at);
+  return `${WEEKDAYS[d.getDay()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 const hash = text => createHash('sha256').update(text).digest('hex');
 const normalized = text => String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const words = text => String(text).trim().split(/\s+/).filter(Boolean).length;
@@ -282,16 +288,22 @@ class Mind {
     if (!this.canBringUp(moment.question) ||
       this.store.topics({ includeSuppressed: true }).some(t => t.suppressed && t.key === moment.key)) return;
     const subject = moment.facts?.subject ?? null;
-    let gapId = null;
-    try {
-      // Each occurrence gets its own gap: a moment that fires again is a new question, not the old answered one.
-      const gap = this.store.gap({ question: moment.question, subject, value: moment.value, source: 'moment',
-        key: `${moment.key}@${this.now()}` });
-      if (gap?.status === 'open') gapId = gap.id;
-    } catch { /* the moment can still be asked */ }
+    // Each occurrence gets its own gap, created only when its line is spoken: a moment that fires again is a new
+    // question, not the old answered one.
+    const occurrence = `${moment.key}@${this.now()}`;
     const known = this.followUps(moment);
     await this.admit({ key: moment.key, kind: 'question', urgeKind: 'question', label: moment.question,
-      content: JSON.stringify(moment.facts), value: moment.value, source: 'moment', data: { moment, subject, gapId, known } });
+      content: JSON.stringify(this.composerFacts(moment)), value: moment.value, source: 'moment',
+      data: { moment, subject, occurrence, known } });
+  }
+
+  // What the composer gets about a moment: its facts without raw epoch values, plus local time and minutes.
+  composerFacts(moment) {
+    const { at, from, to, start, end, ...facts } = moment.facts || {};
+    const when = [to, end, at].find(Number.isFinite) ?? this.now();
+    return { ...facts, localTime: localTime(when),
+      ...(Number.isFinite(facts.awayMs) ? { minutesAway: Math.round(facts.awayMs / MINUTE) } : {}),
+      ...(Number.isFinite(facts.durationMs) ? { minutes: Math.round(facts.durationMs / MINUTE) } : {}) };
   }
 
   // Told beliefs a moment can build on: the same subject, or for a return the same local hour (±1) on the same weekday.
@@ -435,15 +447,14 @@ class Mind {
       // Told beliefs from an answer are linked to what was asked, so later moments can build on them.
       const link = answering && b.source === 'told' ? { about: answering.about, subject: answering.subject, at: answering.at } : null;
       const prior = this.store.beliefs().find(x => x.text === b.text)?.data ?? null;
+      // The answer itself is the told event (see answered); told beliefs record no events of their own.
       this.store.belief({ text: b.text, data: link ?? prior, confidence: b.confidence, source: b.source });
-      // belief() returns a forgotten belief's tombstone unchanged; only a live belief earns a told event.
-      if (b.source === 'told' && this.store.beliefs().some(x => x.text === b.text)) this.store.record('told', { text: b.text });
     }
   }
 
   topicById(id) { return this.store.topics({ includeSuppressed: true }).find(t => t.id === id) || null; }
   gapById(id) {
-    try { return this.store.gaps().find(g => g.id === id) || null; } catch { return null; }
+    try { return this.store.getGap(id); } catch { return null; }
   }
   // Moves a gap only from one of the expected statuses (setGap itself has no transition guard).
   moveGap(id, status, from = ['asked']) {
@@ -452,12 +463,12 @@ class Mind {
     try { if (gap && from.includes(gap.status)) this.store.setGap(id, status); } catch { /* the reaction still holds */ }
   }
 
-  // Moment gaps that were never asked (their candidate decayed or was outranked) are dropped after a day.
+  // A moment gap back to open (asked, then ignored) is never asked again once its moment has passed: dropped after a day.
   dropStaleMomentGaps() {
     try {
       const cutoff = this.now() - MOMENT_GAP_TTL;
       for (const g of this.store.gaps({ status: 'open' })) {
-        if (g.source === 'moment' && g.askedCount === 0 && g.createdAt < cutoff) this.store.setGap(g.id, 'dropped');
+        if (g.source === 'moment' && g.createdAt < cutoff) this.store.setGap(g.id, 'dropped');
       }
     } catch { /* retried on the next run */ }
   }
@@ -542,14 +553,25 @@ class Mind {
       this.store.raised(topic.id);
       this.store.record('talk', { from: 'stella', topicId: topic.id, by: line.by });
       // One gap per line: asking marks it asked, and the reply decides what happens to it next.
-      const gap = pick.data?.gapId != null ? this.gapById(pick.data.gapId) : null;
+      // A moment's gap is created now that its line is spoken.
+      const moment = pick.data?.moment;
+      let pickGapId = pick.data?.gapId ?? null;
+      if (moment && pickGapId == null) {
+        try {
+          const created = this.store.gap({ question: moment.question, subject: pick.data.subject ?? null, value: moment.value,
+            source: 'moment', key: pick.data.occurrence ?? `${moment.key}@${at}` });
+          pickGapId = created?.id ?? null;
+        } catch { /* the line still stands */ }
+      }
+      const gap = pickGapId != null ? this.gapById(pickGapId) : null;
       let gapId = null;
       if (gap?.status === 'open') { try { this.store.setGap(gap.id, 'asked'); gapId = gap.id; } catch { /* asked anyway */ } }
-      const moment = pick.data?.moment;
       const about = !moment ? 'other' : ABSENCE_MOMENTS.has(moment.type) ? 'absence' : moment.type === 'surfaced' ? 'session' : 'other';
+      const facts = moment?.facts ?? {};
       this.lastRaised = { topicId: topic.id, replyTo, at, gapId, moment: Boolean(moment), question: gap?.question ?? null,
-        subject: pick.data?.subject ?? moment?.facts?.subject ?? null, beliefIds: known.map(k => k.id), about,
-        ...(about === 'absence' ? { from: moment.facts.from ?? null, to: moment.facts.to ?? null } : {}) };
+        subject: pick.data?.subject ?? facts.subject ?? null, beliefIds: known.map(k => k.id), about,
+        from: about === 'absence' ? facts.from ?? null : null, to: about === 'absence' ? facts.to ?? null : null,
+        ...(about === 'session' ? { start: facts.start ?? null, end: facts.end ?? null, category: facts.category ?? null } : {}) };
       this.lastLines = [...this.lastLines, { at, own: this.isOwn(pick) }].slice(-LINE_MEMORY);
       this.persist('lastLines', this.lastLines);
       this.lastExplanation = { at, replyTo, reason: `${REASON[pick.kind] || REASON[topic.kind] || 'I was thinking about'} ${topic.label}.` };
@@ -613,8 +635,8 @@ class Mind {
     return null;
   }
 
-  // His reply to her gap question: the gap is answered, the thinker gets the answer, and a structured told event
-  // is recorded (the away period for an absence) as training data for later rhythm learning.
+  // His reply to her gap question: the gap is answered, the thinker gets the answer, and one structured told event
+  // is recorded (the away period for an absence, the session for a surfaced one) as training data for later rhythm learning.
   answered(last, text, extra = {}) {
     this.moveGap(last.gapId, 'answered');
     this.thinker.trigger('answer', { question: last.question, answer: text, subject: last.subject, ...extra });
@@ -623,8 +645,8 @@ class Mind {
     // Like beliefs, an answer about secrets, health or money is never stored.
     if (SENSITIVE.test(plain(text))) return;
     try {
-      this.store.record('told', { text, about: last.about, subject: last.subject,
-        ...(last.about === 'absence' ? { from: last.from, to: last.to } : {}) });
+      this.store.record('told', { text, about: last.about, subject: last.subject, from: last.from ?? null, to: last.to ?? null,
+        ...(last.about === 'session' ? { start: last.start, end: last.end, category: last.category } : {}) });
     } catch { /* the thinker still has the answer */ }
   }
 
@@ -661,7 +683,8 @@ class Mind {
   }
 
   summary(es) {
-    const topics = this.store.topics().sort((a, b) => b.weight - a.weight).slice(0, 5);
+    // Moment topics are one-off questions, not what is on her mind.
+    const topics = this.store.topics().filter(t => !t.key.startsWith('moment:')).sort((a, b) => b.weight - a.weight).slice(0, 5);
     return topics.length
       ? topics.map(t => `#${t.id} ${t.label} (${t.kind}, ${t.weight.toFixed(2)})`).join('\n')
       : es ? 'Nada en particular por ahora.' : 'Nothing in particular right now.';

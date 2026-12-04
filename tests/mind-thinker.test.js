@@ -188,3 +188,10 @@ test('moment gaps are not listed as open gaps for the thinker', () => {
   const th = new Thinker({ store, chat: async () => EMPTY, ready: async () => true, paused: () => false });
   assert.deepEqual(JSON.parse(th.prompt([['quiet']])).openGaps, ['What game is he playing?']);
 });
+test('minor 1: moment topics are left out of the thinker topic list', () => {
+  const store = new MindStore({ file: ':memory:' });
+  store.topic({ key: 'share:chess', kind: 'share', label: 'chess' });
+  store.topic({ key: 'moment:return:2026-12-03:1', kind: 'question', label: 'Where was he and how did it go?' });
+  const th = new Thinker({ store, chat: async () => EMPTY, ready: async () => true, paused: () => false });
+  assert.deepEqual(JSON.parse(th.prompt([['quiet']])).topics.map(t => t.label), ['chess']);
+});
