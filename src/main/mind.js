@@ -6,7 +6,7 @@ const { classifyReaction, standaloneReaction } = require('./mind-reactions');
 const { memoryIntent } = require('./memory-agent');
 const { composeLine } = require('./mind-voice');
 const { topBeliefs } = require('./mind-thinker');
-const { Sessions, pickMoment, strongest } = require('./mind-moments');
+const { Sessions, pickMoment, strongest, NEW_SUBJECT_CATEGORIES, NEW_SUBJECT_MIN_MS } = require('./mind-moments');
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -80,6 +80,8 @@ class Mind {
     this.resets = 0;
     this.said = []; this.deferredUntil = 0; this.lastRaised = null; this.lastExplanation = null;
     this.lastCategory = null; this.lastSubject = null;
+    // A never-seen subject he may stay on: it becomes a new-subject moment after NEW_SUBJECT_MIN_MS on it.
+    this.pendingSubject = null;
     // Absence and the new-subject limit survive a restart: an absence in progress still ends in a return.
     this.awaySince = this.restore('awaySince'); this.away = this.awaySince != null;
     this.lastNewSubjectAt = this.restore('lastNewSubjectAt');
@@ -170,12 +172,25 @@ class Mind {
     const at = this.now();
     const closed = this.endSession(this.sessions.activity({ subject, category }));
     const moments = [pickMoment({ kind: 'surfaced', session: closed })];
-    if (subject) {
-      const fresh = pickMoment({ kind: 'subject', subject, known, lastNewSubjectAt: this.lastNewSubjectAt, at });
-      if (fresh) { this.lastNewSubjectAt = at; this.persist('lastNewSubjectAt', at); }
-      moments.push(fresh, pickMoment({ kind: 'working', subject, project: this.project() }));
-    }
+    this.pendingSubject = subject && !known && NEW_SUBJECT_CATEGORIES.has(category) ? { subject, at } : null;
+    if (subject) moments.push(pickMoment({ kind: 'working', subject, project: this.project() }));
     this.moments.push(...moments.filter(Boolean));
+  }
+
+  // The pending new subject becomes a moment once he has stayed on it for NEW_SUBJECT_MIN_MS (at most once an hour).
+  newSubject() {
+    const pending = this.pendingSubject;
+    if (!pending) return;
+    const session = this.sessions.current();
+    if (!session || session.subject !== pending.subject) { this.pendingSubject = null; return; }
+    const at = this.now();
+    if (at - session.start < NEW_SUBJECT_MIN_MS) return;
+    this.pendingSubject = null;
+    const fresh = pickMoment({ kind: 'subject', subject: session.subject, category: session.category,
+      durationMs: at - session.start, known: false, lastNewSubjectAt: this.lastNewSubjectAt, at });
+    if (!fresh) return;
+    this.lastNewSubjectAt = at; this.persist('lastNewSubjectAt', at);
+    this.moments.push(fresh);
   }
 
   endSession(closed) {
@@ -455,6 +470,7 @@ class Mind {
         if (answering && this.answering === answering) this.answering = null;
       }
       await this.feedSources();
+      this.newSubject();
       await this.admitMoments();
       if (this.now() < this.deferredUntil) return false;
       // While her question (a gap or a moment) can still be answered, she says nothing new: the window ends
@@ -681,7 +697,7 @@ class Mind {
       this.resets++; this.cancel(); this.thinker.clear();
       this.store.clear(); this.urge.clear(); this.fed.clear(); this.composeBackoff.clear(); this.ownContent.clear();
       this.lastRaised = null; this.lastExplanation = null; this.state.lastInquiry = null;
-      this.moments = []; this.heldMoments = []; this.lastNewSubjectAt = null;
+      this.moments = []; this.heldMoments = []; this.lastNewSubjectAt = null; this.pendingSubject = null;
       // Absence, sessions and line history live in memory too; the store copies were cleared above.
       this.away = false; this.awaySince = null; this.lastSubject = null; this.lastCategory = null;
       this.sessions = new Sessions({ now: this.now });

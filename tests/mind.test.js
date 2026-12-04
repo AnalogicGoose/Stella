@@ -524,15 +524,15 @@ test('surfacing from a 45-minute episode asks how it was, never during it', asyn
 test('old events without subjects do not cause a burst', async () => {
   const f = fixture({ start: TEN_AM, canRun: () => false });
   for (let i = 0; i < 20; i++) f.store.record('activity', { app: 'code', category: 'coding' });
+  // Three new shows, 11 minutes each: the first becomes a moment, the hourly limit holds back the others.
   for (const subject of ['Blender', 'Frieren', 'Dandadan']) {
-    f.mind.observe('activity', { app: 'app', category: 'browsing', subject });
-    await f.mind.run();
-    f.clock.now += 4 * MINUTE;
+    f.mind.observe('activity', { app: 'app', category: 'video', subject });
+    for (let i = 0; i < 11; i++) { f.clock.now += MINUTE; await f.mind.run(); }
   }
   const admitted = f.store.topics().filter(t => t.key.startsWith('moment:new-subject:'));
   assert.ok(admitted.length <= 1, admitted.map(t => t.key).join());
   assert.equal(admitted.length, 1);
-  assert.equal(f.store.getState('lastNewSubjectAt'), TEN_AM);
+  assert.equal(f.store.getState('lastNewSubjectAt'), TEN_AM + 10 * MINUTE);
 });
 
 test('several moments at once: only the strongest becomes a candidate', async () => {
@@ -933,4 +933,33 @@ test('I2: a paraphrase of her interest (label or question) is her own interest; 
   assert.equal(byLabel['what robots would buy at a market'].data.own, true);
   assert.equal(byLabel['his chess games'].value, 0.9);
   assert.notEqual(byLabel['his chess games'].data?.own, true);
+});
+
+const { describeActivity } = require('../src/main/mind-activity');
+const activity = (f, app, title, options) => f.mind.observe('activity', { app, ...describeActivity(app, title, options) });
+const newSubjectTopics = f => f.store.topics({ includeSuppressed: true }).filter(t => t.key.startsWith('moment:new-subject:'));
+
+test('I3: an hour of Gmail, Reddit and ChatGPT asks no new-subject question', async () => {
+  const f = fixture({ start: TEN_AM, canRun: () => false });
+  const windows = [['chrome.exe', 'Inbox (3) - me@example.com - Gmail - Google Chrome'],
+    ['chrome.exe', 'why is my build failing : r/node - Reddit - Google Chrome'], ['chatgpt.exe', 'ChatGPT'],
+    ['chrome.exe', 'Recipes for dinner : r/Cooking - Reddit - Google Chrome']];
+  for (const [app, title] of windows) {
+    activity(f, app, title);
+    for (let i = 0; i < 15; i++) { f.clock.now += MINUTE; await f.mind.run(); }
+  }
+  assert.deepEqual(newSubjectTopics(f), []);
+  assert.ok(!f.urge.current().some(c => c.data?.moment?.type === 'new-subject'));
+});
+
+test('I3: 12 minutes on a new anime asks exactly one new-subject question, only after 10 minutes', async () => {
+  const f = fixture({ start: TEN_AM, canRun: () => false });
+  activity(f, 'firefox.exe', 'Dandadan - Episode 3 - Watch on Crunchyroll - Mozilla Firefox');
+  for (let i = 1; i <= 12; i++) {
+    f.clock.now += MINUTE;
+    await f.mind.run();
+    if (i < 10) assert.deepEqual(newSubjectTopics(f), [], `not yet at ${i} min`);
+  }
+  assert.deepEqual(newSubjectTopics(f).map(t => t.key), ['moment:new-subject:Dandadan']);
+  assert.equal(f.urge.current().filter(c => c.data?.moment?.type === 'new-subject').length, 1);
 });

@@ -39,8 +39,9 @@ function isSensitiveTitle(app, title) {
   return SENSITIVE_TITLE.test(t);
 }
 
+// YouTube and others prefix a notification count, "(3) Lofi beats": the same subject without it.
 function cleanTitle(title) {
-  return String(title ?? '').replace(APP_SUFFIX, '').trim();
+  return String(title ?? '').replace(APP_SUFFIX, '').trim().replace(/^\(\d+\)\s*/, '');
 }
 
 function subjectFrom(name, category, title) {

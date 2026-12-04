@@ -39,9 +39,18 @@ test('a 45-minute video session surfaces; a 10-minute one does not', () => {
   assert.equal(pickMoment({ kind: 'surfaced', session: { subject: 'x', category: 'video', durationMs: 10 * M } }), null);
   assert.equal(pickMoment({ kind: 'surfaced', session: { subject: 'x', category: 'coding', durationMs: 90 * M } }), null); });
 test('new subject at most once per hour', () => {
-  assert.equal(pickMoment({ kind: 'subject', subject: 'Hades', known: false, lastNewSubjectAt: 0, at: H }).type, 'new-subject');
-  assert.equal(pickMoment({ kind: 'subject', subject: 'Hades', known: false, lastNewSubjectAt: H - 10 * M, at: H }), null);
-  assert.equal(pickMoment({ kind: 'subject', subject: 'Hades', known: true, lastNewSubjectAt: 0, at: 5 * H }), null); });
+  const hades = { kind: 'subject', subject: 'Hades', category: 'gaming', durationMs: 10 * M, known: false };
+  assert.equal(pickMoment({ ...hades, lastNewSubjectAt: 0, at: H }).type, 'new-subject');
+  assert.equal(pickMoment({ ...hades, lastNewSubjectAt: H - 10 * M, at: H }), null);
+  assert.equal(pickMoment({ ...hades, known: true, lastNewSubjectAt: 0, at: 5 * H }), null); });
+test('new subject only for video, gaming or coding, after 10 minutes on it', () => {
+  const base = { kind: 'subject', subject: 'Hades', known: false, lastNewSubjectAt: null, at: H };
+  for (const category of ['video', 'gaming', 'coding'])
+    assert.equal(pickMoment({ ...base, category, durationMs: 10 * M }).type, 'new-subject', category);
+  for (const category of ['browsing', 'chat', 'music', 'other', undefined])
+    assert.equal(pickMoment({ ...base, category, durationMs: 60 * M }), null, String(category));
+  assert.equal(pickMoment({ ...base, category: 'video', durationMs: 10 * M - 1 }), null);
+  assert.equal(pickMoment({ ...base, category: 'video' }), null); });
 test('working on Stella', () => assert.equal(pickMoment({ kind: 'working', subject: 'Stella', project: '' }).type, 'working'));
 test('working matches the selected project case-insensitively, else nothing', () => {
   assert.equal(pickMoment({ kind: 'working', subject: 'myapp', project: 'MyApp' }).value, 0.55);

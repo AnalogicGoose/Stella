@@ -19,6 +19,9 @@ const LONG_AWAY_MS = 6 * HOUR;
 const MIN_SURFACED_MS = 20 * MINUTE;
 const NEW_SUBJECT_GAP_MS = HOUR;
 const SURFACED_CATEGORIES = new Set(['video', 'gaming']);
+// A new subject is a moment only for something he watches, plays or builds, and only once he has stayed on it.
+const NEW_SUBJECT_CATEGORIES = new Set(['video', 'gaming', 'coding']);
+const NEW_SUBJECT_MIN_MS = 10 * MINUTE;
 
 class Sessions {
   constructor({ now = Date.now } = {}) {
@@ -97,8 +100,8 @@ function pickMoment(input) {
       };
     }
     case 'subject': {
-      const { subject, known, lastNewSubjectAt, at } = input;
-      if (!subject || known) return null;
+      const { subject, category, durationMs, known, lastNewSubjectAt, at } = input;
+      if (!subject || known || !NEW_SUBJECT_CATEGORIES.has(category) || !(durationMs >= NEW_SUBJECT_MIN_MS)) return null;
       if (lastNewSubjectAt != null && at - lastNewSubjectAt < NEW_SUBJECT_GAP_MS) return null;
       return {
         ...MOMENT_NEW_SUBJECT,
@@ -133,6 +136,6 @@ function strongest(moments) {
 }
 
 module.exports = {
-  Sessions, pickMoment, strongest,
+  Sessions, pickMoment, strongest, NEW_SUBJECT_CATEGORIES, NEW_SUBJECT_MIN_MS,
   MOMENT_RETURN, MOMENT_LONG_RETURN, MOMENT_SURFACED, MOMENT_NEW_SUBJECT, MOMENT_WORKING,
 };

@@ -70,3 +70,10 @@ test('long titles are capped and sensitivity helper works', () => {
   assert.equal(isSensitiveTitle('KeePassXC', ''), true);
   assert.equal(isSensitiveTitle('chrome', 'Wise - transfer'), true);
 });
+
+test('I3: a leading YouTube notification count is not part of the subject', () => {
+  const a = describeActivity('chrome.exe', '(2) Lofi beats - YouTube - Google Chrome');
+  const b = describeActivity('chrome.exe', '(3) Lofi beats - YouTube - Google Chrome');
+  assert.equal(a.subject, 'Lofi beats');
+  assert.equal(b.subject, a.subject);
+});
