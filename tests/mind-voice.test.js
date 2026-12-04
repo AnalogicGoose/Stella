@@ -63,3 +63,11 @@ test('validate and similar behave as before', () => {
   assert.deepEqual(validate({ speak: true, message: ' hi ' }), { speak: true, message: 'hi' });
   assert.ok(similar('the gym today', 'the gym today') > 0.9);
 });
+test('known facts reach the composer as guesses', async () => {
+  let seen;
+  await composeLine({ candidate: { kind: 'question', topic: 'return', content: '{}', known: ['Goes to the gym after class', 7, ''] },
+    recentlySaid: [], language: 'en',
+    codex: async req => { seen = req; return JSON.stringify({ speak: true, message: 'Back from the gym?' }); }, local: fail });
+  assert.match(seen.messages[0].content, /If known facts are given, you may build on them as a guess, never as a certainty\./);
+  assert.deepEqual(JSON.parse(seen.messages[1].content).candidate.known, ['Goes to the gym after class']);
+});

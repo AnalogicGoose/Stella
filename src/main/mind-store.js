@@ -6,8 +6,10 @@ const path = require('node:path');
 
 const DAY = 86_400_000;
 const EVENT_RETENTION_DAYS = 120;
-const EVENT_KINDS = ['presence', 'activity', 'talk', 'told'];
+const MOMENT_GAP_RETENTION_DAYS = 7;
+const EVENT_KINDS = ['presence', 'activity', 'talk', 'told', 'session'];
 const TOPIC_KINDS = ['interest', 'habit', 'question', 'project', 'share', 'want', 'activity'];
+const GAP_STATUSES = ['open', 'asked', 'answered', 'dropped'];
 const MIN_WEIGHT = 0.05;
 const MAX_WEIGHT = 3;
 
@@ -30,8 +32,18 @@ function beliefFrom(row) {
   };
 }
 
+function gapFrom(row) {
+  return row && {
+    id: Number(row.id), question: row.question, subject: row.subject, value: row.value,
+    source: row.source, status: row.status, askedCount: row.asked_count, occurrence: row.occurrence ?? null,
+    createdAt: row.created_at, askedAt: row.asked_at, answeredAt: row.answered_at,
+  };
+}
+
+const normalizeQuestion = text => String(text).toLowerCase().replace(/\s+/g, ' ').trim();
+
 // Stella's persistent mind: compact events, weighted topics and beliefs.
-// Never stores transcripts or titles; event data is small JSON only.
+// Never stores transcripts; activity events may carry a capped window title. Event data is small JSON only.
 class MindStore {
   constructor({ file, now = Date.now }) {
     if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -54,13 +66,30 @@ class MindStore {
         data TEXT, confidence REAL NOT NULL, source TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS gaps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
+        question TEXT NOT NULL, subject TEXT, value REAL NOT NULL, source TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open', asked_count INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, asked_at INTEGER, answered_at INTEGER, occurrence TEXT);
+      CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT);
       `);
+    // Databases created before per-occurrence gaps lack the column.
+    if (!this.db.prepare('PRAGMA table_info(gaps)').all().some(c => c.name === 'occurrence')) {
+      this.db.exec('ALTER TABLE gaps ADD COLUMN occurrence TEXT');
+    }
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS gaps_occurrence ON gaps(occurrence)');
   }
 
   record(kind, data) {
     if (!EVENT_KINDS.includes(kind)) throw Error(`Invalid event kind: ${kind}`);
     const result = this.db.prepare('INSERT INTO events(at,kind,data) VALUES (?,?,?)').run(this.now(), kind, json(data));
     return Number(result.lastInsertRowid);
+  }
+
+  // True when an earlier activity event carried exactly this subject.
+  hasActivitySubject(subject) {
+    return this.db.prepare("SELECT 1 FROM events WHERE kind='activity' AND json_extract(data,'$.subject') = ? LIMIT 1")
+      .get(subject) !== undefined;
   }
 
   events({ since, kind, limit } = {}) {
@@ -128,13 +157,77 @@ class MindStore {
     return Number(this.db.prepare('UPDATE beliefs SET deleted=1 WHERE id=? AND deleted=0').run(id).changes) > 0;
   }
 
+  // With an occurrence key (a moment that fires again), each occurrence gets its own gap row; the same key
+  // returns that row unchanged. Without one, gaps upsert by normalized question.
+  gap({ question, subject = null, value, source, key: occurrence = null }) {
+    if (occurrence != null) {
+      this.db.prepare(`INSERT INTO gaps(key,question,subject,value,source,created_at,occurrence) VALUES (?,?,?,?,?,?,?)
+        ON CONFLICT DO NOTHING`)
+        .run(`occurrence:${occurrence}`, question, subject, value, source, this.now(), String(occurrence));
+      return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE occurrence=?').get(String(occurrence)));
+    }
+    const key = normalizeQuestion(question);
+    // Existing gaps are kept as they are: dropped/answered stay so, open ones keep their first wording.
+    this.db.prepare(`INSERT INTO gaps(key,question,subject,value,source,created_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(key) DO UPDATE SET value=MAX(gaps.value, excluded.value)
+      WHERE gaps.status IN ('open','asked')`)
+      .run(key, question, subject, value, source, this.now());
+    return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE key=?').get(key));
+  }
+
+  gaps({ status } = {}) {
+    const rows = status == null
+      ? this.db.prepare('SELECT * FROM gaps ORDER BY id DESC').all()
+      : this.db.prepare('SELECT * FROM gaps WHERE status=? ORDER BY id DESC').all(status);
+    return rows.map(gapFrom);
+  }
+
+  getGap(id) {
+    return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE id=?').get(id)) ?? null;
+  }
+
+  setGap(id, status) {
+    if (!GAP_STATUSES.includes(status)) throw Error(`Invalid gap status: ${status}`);
+    const at = this.now();
+    if (status === 'asked') {
+      this.db.prepare("UPDATE gaps SET status='asked', asked_count=asked_count+1, asked_at=? WHERE id=?").run(at, id);
+    } else if (status === 'answered') {
+      this.db.prepare("UPDATE gaps SET status='answered', answered_at=? WHERE id=?").run(at, id);
+    } else {
+      this.db.prepare('UPDATE gaps SET status=? WHERE id=?').run(status, id);
+    }
+    return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE id=?').get(id));
+  }
+
+  // Undoes an ask ("later"): an asked gap goes back to open and the ask is not counted. Other statuses are kept.
+  unask(id) {
+    this.db.prepare("UPDATE gaps SET status='open', asked_count=MAX(0, asked_count-1) WHERE id=? AND status='asked'").run(id);
+    return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE id=?').get(id));
+  }
+
+  getState(key) {
+    const row = this.db.prepare('SELECT value FROM state WHERE key=?').get(key);
+    return row ? parse(row.value) : null;
+  }
+
+  setState(key, value) {
+    this.db.prepare('INSERT INTO state(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(key, json(value));
+  }
+
+  // Events and settled (answered or dropped) gaps are kept 120 days; moment gaps, bound to one occurrence, 7 days.
+  // Returns the number of events deleted.
   prune() {
-    const cutoff = this.now() - EVENT_RETENTION_DAYS * DAY;
+    const now = this.now();
+    const cutoff = now - EVENT_RETENTION_DAYS * DAY;
+    this.db.prepare(`DELETE FROM gaps WHERE status IN ('answered','dropped')
+      AND COALESCE(answered_at, asked_at, created_at) < ?`).run(cutoff);
+    this.db.prepare("DELETE FROM gaps WHERE source='moment' AND created_at < ?").run(now - MOMENT_GAP_RETENTION_DAYS * DAY);
     return Number(this.db.prepare('DELETE FROM events WHERE at < ?').run(cutoff).changes);
   }
 
   clear() {
-    this.db.exec('DELETE FROM events; DELETE FROM topics; DELETE FROM beliefs; VACUUM;');
+    this.db.exec('DELETE FROM events; DELETE FROM topics; DELETE FROM beliefs; DELETE FROM gaps; DELETE FROM state; VACUUM;');
   }
 
   close() { this.db.close(); }
