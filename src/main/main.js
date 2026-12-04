@@ -40,7 +40,7 @@ const { Mind, BUSY_PAUSE } = require('./mind');
 const { MindStore } = require('./mind-store');
 const { Thinker } = require('./mind-thinker');
 const { Urge } = require('./mind-urge');
-const { activityCategory } = require('./mind-activity');
+const { describeActivity } = require('./mind-activity');
 const ollama = require('./ollama');
 const ollamaRuntime = require('./ollama-runtime');
 const { CompanionInterests } = require('./companion-interests');
@@ -395,10 +395,14 @@ const currentContext = text => {
     try { personalMemory = memory().personalContext(text); }
     catch { console.error('[stella] Personal memory unavailable.'); }
   }
+  // What her mind knows has its own 1500-byte cap (Mind.knowledge), outside promptBudget.
+  let whatStellaKnows = null;
+  try { whatStellaKnows = autonomy?.knowledge() ?? null; } catch { console.error('[stella] Mind knowledge unavailable.'); }
   return { presentation, capabilities: capabilities.registry(agentConfig()), externalCodexEvents: codexEvents.snapshot(),
   savedContinuity, savedGoals, currentProject: goals().projects.context(Math.max(0, remaining - Buffer.byteLength(JSON.stringify(savedGoals)))),
   companionInterests: interests?.context() || [],
   ...(personalMemory ? { personalMemory } : {}),
+  ...(whatStellaKnows ? { whatStellaKnows } : {}),
   recentTasks: actions.grounding({ includeApps: false }) };
 };
 const brainTools = new CodexTools({ settings: agentConfig, resolveLanguage: resolveLang, context: pcContext,
@@ -451,6 +455,19 @@ const inferCognitive = async (request, signal) => {
       { outputSchema: request.schema, recordHistory: false });
   } finally { signal?.removeEventListener('abort', stop); cognitiveBrain.reset(); }
 };
+// The mind's own Codex client: cancelling a mind line never cancels interest collaboration.
+const mindBrain = new CodexBrain({ settings: () => config.load(),
+  cwd: path.join(app.getPath('temp'), 'stella-codex-mind'),
+  tools: { specs: () => [], instructions: () => 'Return only the requested JSON. No tools or actions.' } });
+const mindCodex = async (request, signal) => {
+  const stop = () => mindBrain.cancel();
+  signal?.throwIfAborted(); signal?.addEventListener('abort', stop, { once: true });
+  try {
+    mindBrain.reset();
+    return await mindBrain.chat(JSON.stringify(request.messages), () => {}, () => {},
+      { outputSchema: request.schema, recordHistory: false });
+  } finally { signal?.removeEventListener('abort', stop); mindBrain.reset(); }
+};
 curiosity = new CognitiveFoundation({ file: path.join(app.getPath('userData'), 'curiosity.sqlite'),
   settings: () => config.load(), context: pcContext });
 interests = new CompanionInterests({ db: curiosity.db, settings: () => config.load() });
@@ -489,12 +506,18 @@ autonomy = new Mind({ store: mindStore, urge: new Urge(), settings: rendererConf
   thinker: new Thinker({ store: mindStore, chat: mindThink, ready: mindReady,
     // Wake-word listening is passive; any other speech session, a spoken line or a check-in reply window pauses thinking.
     paused: () => Boolean(speech.current && speech.current.mode !== 'wake') || tts.busy || checkInDeadline > Date.now()
-      || fullscreenState.active || config.load().gamingMode === true }),
+      || fullscreenState.active || config.load().gamingMode === true,
+    // What he is doing now and his project's open questions (autonomy is assigned before the first thought).
+    context: () => ({ session: autonomy?.sessions.current() ?? null,
+      inquiries: curiosity.list(20).filter(r => r.status === 'open').slice(0, 5)
+        .map(r => ({ question: r.question, subject: r.subject })) }) }),
   continuity: () => permissions(config.load().privacy).memoryEnabled ? goals().continuity.context() : null,
   // Gaming mode blocks speech but not learning (Mind.enabled ignores it).
   canRun: () => !checkInBlock() && !config.load().gamingMode,
   blockedReason: () => config.load().gamingMode ? 'Gaming mode was on.' : checkInBlock(),
-  canBringUp, codex: inferCognitive, local: mindChat,
+  canBringUp, codex: mindCodex, local: mindChat,
+  project: () => goals().projects.selected()?.name || '',
+  isFullscreen: () => fullscreenState.active,
   warmVoice: () => tts.warm(),
   notify: (text, { voiceUntil, replyTo } = {}) => {
     if (!overlay || overlay.isDestroyed() || presentation.chatOpen || fullscreenState.active) return false;
@@ -1521,9 +1544,14 @@ function main() {
     const pruneMind = () => { try { mindStore.prune(); } catch { console.error('[stella] Mind storage unavailable.'); } };
     pruneMind();
     const mindPruneTimer = setInterval(pruneMind, 24 * 3600000); mindPruneTimer.unref();
+    // Activity reaches the mind as app, category, subject and (with Titles allowed) the window title, only when
+    // the subject changes. undefined means nothing sent yet: a return resets it so the current activity is sent
+    // again and its session reopens.
+    let lastActivitySubject;
     for (const event of ['suspend', 'resume', 'lock-screen', 'unlock-screen']) powerMonitor.on(event, () => {
       sessionAvailable = event === 'resume' || event === 'unlock-screen';
       autonomy.observeSession(event); autonomy.touch(); autonomy.observe('presence', { state: event });
+      if (sessionAvailable) lastActivitySubject = undefined;
       if (!sessionAvailable) {
         walkthroughs.stop(); guide.clear('locked');
         brain.dropWarmClient();
@@ -1534,22 +1562,32 @@ function main() {
       } else { reminderScheduler?.resume(); reminders?.redeliver(); } // held while locked: shown now, missed ones once
       syncCommands();
     });
-    // Activity reaches the mind only as an app and a coarse category, and only when the category changes.
-    let lastActivityCategory = null;
+    // Gaming mode makes pcContext unavailable, so the mind does its own minimal native read (app + title) there,
+    // under the same Foreground/Titles toggles. She only records it: canRun keeps her silent in Gaming mode.
+    const foregroundWindow = async p => {
+      if (!config.load().gamingMode) return (await pcContext.snapshot('companion-conversation', ['contextForeground'])).foreground;
+      if (process.platform !== 'win32') return null;
+      return require('./native-windows').context({ ...p, contextProcesses: false, contextPower: false }).foreground;
+    };
     const observeActivity = async () => {
       const p = permissions(config.load().privacy);
       if (!sessionAvailable || !p.contextForeground || !autonomy.enabled()) return; // never the lock screen
-      const foregroundApp = (await pcContext.snapshot('companion-conversation', ['contextForeground'])).foreground;
+      const foregroundApp = await foregroundWindow(p);
       if (typeof foregroundApp?.app !== 'string') return;
-      // The title only shapes the category, and only with Titles allowed; it is never passed on.
-      const category = activityCategory(foregroundApp.app, p.contextTitles ? foregroundApp.title : '');
-      if (category === lastActivityCategory) return;
-      if (autonomy.observe('activity', { app: foregroundApp.app, category })) lastActivityCategory = category;
+      // Titles are gated upstream; a sensitive window still counts, with app and category only (subject null).
+      const { category, subject, title } = describeActivity(foregroundApp.app, p.contextTitles ? foregroundApp.title : '', { titles: p.contextTitles });
+      if (subject === lastActivitySubject) return;
+      const data = { app: foregroundApp.app, category, subject, ...(p.contextTitles && subject && title ? { title } : {}) };
+      if (autonomy.observe('activity', data)) lastActivitySubject = subject;
     };
+    let lastIdleSeconds = null;
     const presenceTimer = setInterval(() => {
       const cfg = config.load();
-      autonomy.observeIdle(sessionAvailable && permissions(cfg.privacy).contextEvents
-        ? powerMonitor.getSystemIdleTime() : null);
+      const idleSeconds = sessionAvailable && permissions(cfg.privacy).contextEvents ? powerMonitor.getSystemIdleTime() : null;
+      autonomy.observeIdle(idleSeconds);
+      // Back under 5 minutes idle: the owner returned, so the current activity is sent again.
+      if (lastIdleSeconds >= 300 && idleSeconds != null && idleSeconds < 300) lastActivitySubject = undefined;
+      lastIdleSeconds = idleSeconds;
       observeActivity().catch(() => {});
       try {
         groundedCuriosity.sync();
@@ -1573,7 +1611,7 @@ function main() {
     screen.on('display-removed', () => { fitOverlay(); rebuildTray(); });
   });
 
-  app.on('before-quit', () => { autonomy.close(); cognitiveBrain.cancel(); brain.cancel(); decisionBrain.cancel(); speech.cancel(true); tts.close(); agent.cancel(); requests.cancel(); memoryRequests.cancel(); for (const { abort } of chats.values()) abort.abort(); });
+  app.on('before-quit', () => { autonomy.close(); cognitiveBrain.cancel(); mindBrain.cancel(); brain.cancel(); decisionBrain.cancel(); speech.cancel(true); tts.close(); agent.cancel(); requests.cancel(); memoryRequests.cancel(); for (const { abort } of chats.values()) abort.abort(); });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
     windowWatch?.stop();

@@ -41,7 +41,10 @@ const FAIL_BACKOFF = 3 * MINUTE;
 const FAIL_BACKOFF_MAX = 30 * MINUTE;
 // Told beliefs passed to the composer for a follow-up.
 const FOLLOW_UP_LIMIT = 2;
-const ABSENCE_MOMENTS = new Set(['return', 'long-return']);
+// What she knows, shared with her normal chat: its own byte cap and the top beliefs it lists.
+const KNOWLEDGE_BYTES = 1500;
+const KNOWLEDGE_BELIEFS = 15;
+const ABSENCE_MOMENTS =new Set(['return', 'long-return']);
 // A moment gap never asked within a day is stale: its moment has passed.
 const MOMENT_GAP_TTL = DAY;
 // Thinker candidate kinds mapped onto stored topic kinds.
@@ -598,6 +601,33 @@ class Mind {
     const lines = topBeliefs(all, KNOWN_LIMIT).map(b => `#${b.id} ${b.text}`);
     if (total > KNOWN_LIMIT) lines.push(es ? `…y ${total - KNOWN_LIMIT} más.` : `…and ${total - KNOWN_LIMIT} more.`);
     return lines.join('\n');
+  }
+
+  // What she knows, for her normal chat context: the current session, top beliefs, open thinker gaps and
+  // suppressed labels. Capped at maxBytes on its own (not part of promptBudget): beliefs are trimmed first, then gaps.
+  knowledge({ maxBytes = KNOWLEDGE_BYTES } = {}) {
+    if (!this.enabled() || !permissions(this.settings().privacy).memoryRecall) return null;
+    let beliefs, questions, labels;
+    try {
+      beliefs = topBeliefs(this.store.beliefs(), KNOWLEDGE_BELIEFS)
+        .map(b => ({ text: b.text, how: b.source === 'told' ? 'told' : 'inferred' }));
+      // Moment gaps travel with their moment's candidate and are never shared with chat.
+      questions = this.store.gaps({ status: 'open' }).filter(g => g.source === 'thinker').map(g => g.question);
+      labels = this.store.topics({ includeSuppressed: true }).filter(t => t.suppressed).map(t => t.label);
+    } catch { return null; }
+    const session = this.sessions.current();
+    const now = session ? { subject: session.subject, category: session.category,
+      sinceMin: Math.max(0, Math.round((this.now() - session.start) / MINUTE)) } : null;
+    if (!now && !beliefs.length && !questions.length && !labels.length) return null;
+    const result = { now, beliefs,
+      gaps: { note: 'ask at most one, and only if it fits the conversation', questions },
+      avoid: { note: 'never bring these up', labels } };
+    const over = () => Buffer.byteLength(JSON.stringify(result)) > maxBytes;
+    while (over() && beliefs.length) beliefs.pop();
+    while (over() && questions.length) questions.pop();
+    // Last resort, so the cap always holds: the oldest suppressed labels go.
+    while (over() && labels.length) labels.shift();
+    return over() ? null : result;
   }
 
   route(text) {

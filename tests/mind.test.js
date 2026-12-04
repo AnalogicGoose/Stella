@@ -844,3 +844,42 @@ test('unspoken moment gaps older than a day are dropped', async () => {
   assert.equal(f.store.gaps().find(g => g.id === moment.id).status, 'dropped');
   assert.equal(f.store.gaps().find(g => g.id === thinkerGap.id).status, 'open', 'thinker gaps are kept');
 });
+
+test('knowledge stays within 1500 bytes and trims beliefs first', () => {
+  const f = fixture();
+  for (let i = 0; i < 60; i++) {
+    f.store.belief({ text: `Belief number ${i}: the owner spends long evenings refining small details of his desktop companion project.`,
+      data: null, confidence: 0.5 + (i % 10) / 100, source: i % 2 ? 'told' : 'inferred' });
+  }
+  for (let i = 0; i < 5; i++) f.store.gap({ question: `What does he want to try next with idea ${i}?`, value: 0.5, source: 'thinker' });
+  // Moment gaps already travel with their moment's candidate; they are never shared with chat.
+  f.store.gap({ question: 'Where were you all morning?', value: 0.75, source: 'moment', key: 'return@1' });
+  const k = f.mind.knowledge();
+  assert.ok(Buffer.byteLength(JSON.stringify(k)) <= 1500, 'within the cap');
+  assert.equal(k.gaps.questions.length, 5, 'gaps are kept while beliefs can still be trimmed');
+  assert.ok(!k.gaps.questions.includes('Where were you all morning?'), 'no moment gaps');
+  assert.equal(k.gaps.note, 'ask at most one, and only if it fits the conversation');
+  assert.ok(k.beliefs.length > 0 && k.beliefs.length < 15, 'beliefs trimmed below 15');
+  assert.ok(k.beliefs.every(b => b.how === 'told' || b.how === 'inferred'));
+});
+
+test('knowledge is null with recall off', () => {
+  const f = fixture({ cfg: { privacy: { memoryEnabled: true, memoryRecall: false } } });
+  f.store.belief({ text: 'He likes anime.', data: null, confidence: 0.9, source: 'told' });
+  f.mind.observe('activity', { app: 'chrome', category: 'video', subject: 'Frieren' });
+  assert.equal(f.mind.knowledge(), null);
+});
+
+test('knowledge marks suppressed labels as avoid', () => {
+  const f = fixture();
+  f.store.belief({ text: 'He likes anime.', data: null, confidence: 0.9, source: 'told' });
+  const topic = f.store.topic({ key: 'share:night market', kind: 'share', label: 'night market' });
+  f.store.suppress(topic.id, null);
+  f.store.topic({ key: 'share:lanterns', kind: 'share', label: 'lanterns' });
+  f.mind.observe('activity', { app: 'chrome', category: 'video', subject: 'Frieren' });
+  f.clock.now += 25 * MINUTE;
+  const k = f.mind.knowledge();
+  assert.deepEqual(k.avoid, { note: 'never bring these up', labels: ['night market'] });
+  assert.deepEqual(k.now, { subject: 'Frieren', category: 'video', sinceMin: 25 });
+  assert.deepEqual(k.beliefs, [{ text: 'He likes anime.', how: 'told' }]);
+});
