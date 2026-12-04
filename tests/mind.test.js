@@ -908,3 +908,29 @@ test('I1: a second ready line waits while his answer to her question can still a
   assert.equal(told[0].text, 'I was out at the gym with friends');
   assert.equal(told[0].about, 'absence');
 });
+
+test('I2: a paraphrase of her interest (label or question) is her own interest; an owner topic is not', async () => {
+  const vectors = {
+    'night market': [1, 0, 0, 0],
+    'What would a night market for robots sell?': [0, 1, 0, 0],
+    // cosine 0.82 with the interest label
+    'the lantern stalls at the night market': [0.82, 0, Math.sqrt(1 - 0.82 ** 2), 0],
+    // cosine 0.8 with the interest question, 0 with its label
+    'what robots would buy at a market': [0, 0.8, 0.6, 0],
+    // cosine 0.35 with the interest label
+    'his chess games': [0.35, 0, 0, Math.sqrt(1 - 0.35 ** 2)],
+  };
+  const f = fixture({ vectors, canRun: () => false,
+    interestRows: [{ id: 1, focus: 'night market', question: 'What would a night market for robots sell?', status: 'curious', mentions: 0 }] });
+  await f.mind.run();
+  f.thoughts.push(thought(share('the lantern stalls at the night market', 0.9), share('what robots would buy at a market', 0.9),
+    share('his chess games', 0.9)));
+  await f.mind.run();
+  const byLabel = Object.fromEntries(f.urge.current().map(c => [f.mind.topicById(c.topicId).label, c]));
+  assert.equal(byLabel['the lantern stalls at the night market'].value, 0.3);
+  assert.equal(byLabel['the lantern stalls at the night market'].data.own, true);
+  assert.equal(byLabel['what robots would buy at a market'].value, 0.3);
+  assert.equal(byLabel['what robots would buy at a market'].data.own, true);
+  assert.equal(byLabel['his chess games'].value, 0.9);
+  assert.notEqual(byLabel['his chess games'].data?.own, true);
+});

@@ -31,8 +31,8 @@ const COOLED = -0.15;
 // A project at 0.55 can surface once on its own (pull 1.1); novelty then keeps it from repeating.
 // Her own interests come last (pull 0.6, below the threshold alone).
 const SOURCE_VALUE = { interest: 0.3, inquiry: 0.6, project: 0.55 };
-// A thinker candidate this close to one of her interest topics counts as her own interest.
-const OWN_MATCH = 0.9;
+// A thinker candidate this close to one of her interests (its label or its question) counts as her own interest.
+const OWN_MATCH = 0.75;
 // At most OWN_CAP of her last LINE_MEMORY spoken lines may be about her own interests.
 const LINE_MEMORY = 5;
 const OWN_CAP = 1;
@@ -95,6 +95,8 @@ class Mind {
     this.composeBackoff = new Map(); this.composer = null;
     // Source key -> signature of the state already fed into the urge.
     this.fed = new Map();
+    // Interest topic key -> its question (label and embedding), so paraphrases of the question also count as hers.
+    this.ownContent = new Map();
     this.state = { lastInquiry: null };
   }
 
@@ -315,9 +317,14 @@ class Mind {
     const all = this.store.topics({ includeSuppressed: true });
     const blocked = all.filter(t => t.suppressed).some(t => t.key === key || relatedness(candidate, t) >= NEAR_DUPLICATE);
     if (blocked) return null;
+    if (source === 'interest' && content && content !== label) {
+      const question = { label: content, embedding: await this.embedFn(content) };
+      if (resets !== this.resets) return null;
+      this.ownContent.set(key, question);
+    }
     // A thought about one of her own interests ranks like the interest itself.
     if (source === 'thinker' && all.some(t => !t.suppressed && t.kind === 'interest' && t.key.startsWith('interest:') &&
-      relatedness(candidate, t) >= OWN_MATCH)) {
+      Math.max(relatedness(candidate, t), this.ownContent.has(t.key) ? relatedness(candidate, this.ownContent.get(t.key)) : 0) >= OWN_MATCH)) {
       value = SOURCE_VALUE.interest; data = { ...data, own: true };
     }
     const topic = this.store.topic({ key, kind, label, embedding });
@@ -672,7 +679,7 @@ class Mind {
       // Full reset: abort the in-flight thought and line (cancel bumps the epoch) and drop queued triggers,
       // which may carry text heard before the reset.
       this.resets++; this.cancel(); this.thinker.clear();
-      this.store.clear(); this.urge.clear(); this.fed.clear(); this.composeBackoff.clear();
+      this.store.clear(); this.urge.clear(); this.fed.clear(); this.composeBackoff.clear(); this.ownContent.clear();
       this.lastRaised = null; this.lastExplanation = null; this.state.lastInquiry = null;
       this.moments = []; this.heldMoments = []; this.lastNewSubjectAt = null;
       // Absence, sessions and line history live in memory too; the store copies were cleared above.
