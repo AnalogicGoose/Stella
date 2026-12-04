@@ -1,13 +1,14 @@
 'use strict';
 
 // Turns a foreground app (and, for browsers, its window title) into a coarse activity.
-// The title is only inspected here to pick a category; it is never returned or logged.
+// describeActivity also derives a subject and (optionally) a title, never for sensitive windows.
 
 const APPS = [
   ['coding', ['code', 'code - insiders', 'cursor', 'devenv', 'idea64', 'idea', 'pycharm64', 'pycharm',
-    'webstorm64', 'webstorm', 'clion64', 'rider64', 'goland64', 'sublime_text', 'windsurf']],
+    'webstorm64', 'webstorm', 'clion64', 'rider64', 'goland64', 'sublime_text', 'windsurf',
+    'windowsterminal', 'wt', 'powershell', 'pwsh', 'cmd', 'conhost']],
   ['music', ['spotify', 'itunes', 'musicbee', 'foobar2000', 'tidal', 'deezer']],
-  ['chat', ['discord', 'telegram', 'whatsapp', 'slack', 'signal', 'teams', 'ms-teams']],
+  ['chat', ['discord', 'telegram', 'whatsapp', 'slack', 'signal', 'teams', 'ms-teams', 'chatgpt', 'claude']],
   ['gaming', ['steam', 'steamwebhelper', 'epicgameslauncher', 'battle.net', 'riotclientservices', 'valorant',
     'leagueclient', 'minecraft', 'gog galaxy', 'galaxyclient', 'eadesktop', 'ubisoftconnect', 'upc']],
 ];
@@ -23,4 +24,54 @@ function activityCategory(app, title) {
   return 'other';
 }
 
-module.exports = { activityCategory };
+
+const SEP = /\s+[-\u2013\u2014]\s+/;
+const APP_SUFFIX = /\s+[-\u2013\u2014]\s+(?:Visual Studio Code(?: - Insiders)?|Cursor|Windsurf|Mozilla Firefox|Google Chrome|Microsoft Edge|Brave|Opera(?: GX)?|Vivaldi|Arc)\s*$/i;
+const VIDEO_SITES = /\b(?:crunchyroll|youtube|netflix|twitch)\b/i;
+const PASSWORD_APPS = /^(?:1password|bitwarden|keepass.*|lastpass)$/;
+const SENSITIVE_TITLE = /\b(?:inprivate|incognito|private browsing|bank|banco|paypal|revolut|bbva|santander|nubank|mercado pago)|\bwise\b/i;
+
+const normName = app => String(app ?? '').trim().toLowerCase().replace(/\.exe$/, '');
+
+function isSensitiveTitle(app, title) {
+  if (PASSWORD_APPS.test(normName(app))) return true;
+  const t = String(title ?? '');
+  return SENSITIVE_TITLE.test(t);
+}
+
+function cleanTitle(title) {
+  return String(title ?? '').replace(APP_SUFFIX, '').trim();
+}
+
+function subjectFrom(name, category, title) {
+  const clean = cleanTitle(title);
+  const parts = clean.split(SEP).map(p => p.trim()).filter(Boolean);
+  if (BY_APP.get(name) === 'coding' && category === 'coding' && !TERMINALS.has(name)) {
+    if (parts.length >= 2) return parts[parts.length - 1];
+  } else if (TERMINALS.has(name)) {
+    if (/[A-Za-z]:[\\/]|^[\\/~]/.test(clean)) {
+      const last = clean.split(/[\\/]/).map(p => p.trim()).filter(Boolean).pop();
+      if (last && !/\.exe$/i.test(last)) return last;
+    }
+  } else if (BROWSERS.has(name) && title !== clean) {
+    if (VIDEO_SITES.test(clean)) {
+      const show = clean.split(/\s+[-\u2013\u2014]\s+Episode\b|\s+\|\s+/i)[0].split(SEP)[0].trim();
+      if (show) return show;
+    } else if (parts.length >= 2) return parts[parts.length - 1];
+  }
+  return clean.slice(0, 80) || null;
+}
+
+const TERMINALS = new Set(['windowsterminal', 'wt', 'powershell', 'pwsh', 'cmd', 'conhost']);
+
+function describeActivity(app, title, { titles = true } = {}) {
+  const category = activityCategory(app, titles ? title : undefined);
+  const name = normName(app);
+  const appLabel = String(app ?? '').trim().replace(/\.exe$/i, '') || null;
+  if (isSensitiveTitle(app, title)) return { category, subject: null, title: null };
+  const hasTitle = titles && String(title ?? '').trim() !== '';
+  const subject = (hasTitle ? subjectFrom(name, category, String(title).trim()) : null) || appLabel;
+  return { category, subject, title: hasTitle ? String(title).trim().slice(0, 200) : null };
+}
+
+module.exports = { activityCategory, describeActivity, isSensitiveTitle };
