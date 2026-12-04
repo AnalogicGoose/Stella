@@ -4,18 +4,25 @@ const assert = require('node:assert/strict');
 const { MindStore } = require('../src/main/mind-store');
 const { Urge } = require('../src/main/mind-urge');
 const { Mind, BUSY_PAUSE } = require('../src/main/mind');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+// A fixed local morning, so "first return of the day" (after 04:00 local) is predictable.
+const TEN_AM = new Date(2026, 11, 3, 10, 0, 0).getTime();
 // Distinct words so composeLine's repetition filter never drops a fake line.
 const LINES = ['Have you tried the lantern stalls tonight?', 'Something about rainy afternoons feels cozy.',
   'Your build finished without complaints, nice.', 'Want to sketch a tiny robot together?',
   'Clouds look like dragons outside today.', 'Coffee break sounds tempting right about now.'];
 
-function fixture({ cfg = {}, urge: urgeOptions = {}, vectors = {}, canRun, interestRows = [], codex, local } = {}) {
-  const clock = { now: 1_000_000 };
+function fixture({ cfg = {}, urge: urgeOptions = {}, vectors = {}, canRun, interestRows = [], codex, local,
+  file = ':memory:', start = 1_000_000 } = {}) {
+  const clock = { now: start };
   const now = () => clock.now;
   const settings = () => ({ lang: 'en', privacy: { memoryEnabled: true }, ...cfg });
-  const store = new MindStore({ file: ':memory:', now });
+  const store = new MindStore({ file, now });
   const urge = new Urge({ now, ...urgeOptions });
   const thoughts = [];
   const thinker = { triggers: [], steps: 0, lastThoughtAt: null, cancelled: 0,
@@ -143,15 +150,17 @@ test('hear stores only a word count and passes the text to the thinker', () => {
   assert.deepEqual(f.thinker.triggers, [['heard', { heard: 'I am heading to the gym now' }]]);
 });
 
-test('observe triggers on return, category change, replies and told; titles are not stored', () => {
+test('observe triggers on return, category change, replies and told; titles are stored capped', () => {
   const f = fixture();
   f.mind.observe('presence', { state: 'return', awayMs: 2 * MINUTE });
   f.mind.observe('presence', { state: 'return', awayMs: 6 * MINUTE });
-  f.mind.observe('activity', { app: 'code', category: 'coding', title: 'secret.txt' });
-  f.mind.observe('activity', { app: 'code', category: 'coding' });
+  f.mind.observe('activity', { app: 'code', category: 'coding', title: 'notes.txt' });
+  f.mind.observe('activity', { app: 'code', category: 'coding', title: 'x'.repeat(300) });
+  f.mind.observe('activity', { app: 'code', category: 'coding', title: null });
   f.mind.observe('told', { text: 'back from the gym' });
   assert.deepEqual(f.thinker.triggers.map(([reason]) => reason), ['return', 'activity', 'told']);
-  assert.ok(!JSON.stringify(f.store.events()).includes('secret'));
+  const titles = f.store.events({ kind: 'activity' }).map(e => e.data.title);
+  assert.deepEqual(titles, ['notes.txt', 'x'.repeat(200), undefined]);
 });
 
 test('observeIdle emits away and return presence events', () => {
@@ -439,4 +448,111 @@ test('/mind restore says only the mind topic came back', async () => {
   const text = f.mind.route(`/mind restore ${topic.id}`).text;
   assert.match(text, /mind/i);
   assert.match(text, /stays dismissed/i);
+});
+
+// --- Slice 2a: moments, sessions and persisted absence ---
+
+// Captures what each compose was asked to word.
+function composeSpy() {
+  const candidates = [];
+  let n = 0;
+  const codex = async request => {
+    candidates.push(JSON.parse(request.messages[1].content).candidate);
+    return JSON.stringify({ speak: true, message: LINES[n++ % LINES.length] });
+  };
+  return { candidates, codex };
+}
+const momentsIn = urge => urge.current().filter(c => c.source === 'moment').map(c => c.data.moment);
+
+test('back after 2 h away: she asks, without any thought', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  f.mind.observeIdle(400);
+  f.clock.now += 2 * HOUR;
+  f.mind.observeIdle(2);
+  assert.equal(await f.mind.run(), true);
+  assert.equal(f.notifications.length, 1);
+  assert.equal(spy.candidates.length, 1);
+  assert.equal(spy.candidates[0].kind, 'question');
+  const facts = JSON.parse(spy.candidates[0].content);
+  assert.ok(Math.abs(facts.awayMs - 2 * HOUR) <= 10 * MINUTE, String(facts.awayMs));
+});
+
+test('restart during an absence still produces the return moment', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stella-mind-'));
+  t.after(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } });
+  const file = path.join(dir, 'mind.sqlite');
+  const a = fixture({ file, start: TEN_AM });
+  a.mind.observeIdle(400);
+  a.mind.close(); a.store.close();
+  const b = fixture({ file, start: TEN_AM + 2 * HOUR, canRun: () => false });
+  try {
+    b.mind.observeIdle(2);
+    await b.mind.run();
+    const moments = momentsIn(b.urge);
+    assert.equal(moments.length, 1);
+    assert.ok(['return', 'long-return'].includes(moments[0].type), moments[0].type);
+    assert.ok(Math.abs(moments[0].facts.awayMs - 2 * HOUR) <= 10 * MINUTE, String(moments[0].facts.awayMs));
+    assert.equal(b.store.getState('awaySince'), null);
+  } finally { b.mind.close(); b.store.close(); }
+});
+
+test('surfacing from a 45-minute episode asks how it was, never during it', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren',
+    title: 'Frieren - Episode 12 - Watch on Crunchyroll - Mozilla Firefox' });
+  f.clock.now += 30 * MINUTE;
+  assert.equal(await f.mind.run(), false);
+  assert.equal(f.notifications.length, 0);
+  assert.equal(spy.candidates.length, 0, 'no line about Frieren is even composed');
+  assert.ok(momentsIn(f.urge).some(m => m.facts.subject === 'Frieren'), 'the Frieren candidate stays in the urge');
+  f.clock.now += 15 * MINUTE;
+  f.mind.observe('activity', { app: 'code', category: 'coding', subject: 'Stella', title: 'mind.js - Stella - Visual Studio Code' });
+  assert.equal(await f.mind.run(), true);
+  const facts = JSON.parse(spy.candidates.at(-1).content);
+  assert.equal(facts.subject, 'Frieren');
+  assert.equal(facts.durationMs, 45 * MINUTE);
+  const sessions = f.store.events({ kind: 'session' }).map(e => e.data);
+  assert.deepEqual(sessions.map(s => [s.subject, s.durationMs]), [['Frieren', 45 * MINUTE]]);
+});
+
+test('old events without subjects do not cause a burst', async () => {
+  const f = fixture({ start: TEN_AM, canRun: () => false });
+  for (let i = 0; i < 20; i++) f.store.record('activity', { app: 'code', category: 'coding' });
+  for (const subject of ['Blender', 'Frieren', 'Dandadan']) {
+    f.mind.observe('activity', { app: 'app', category: 'browsing', subject });
+    await f.mind.run();
+    f.clock.now += 4 * MINUTE;
+  }
+  const admitted = f.store.topics().filter(t => t.key.startsWith('moment:new-subject:'));
+  assert.ok(admitted.length <= 1, admitted.map(t => t.key).join());
+  assert.equal(admitted.length, 1);
+  assert.equal(f.store.getState('lastNewSubjectAt'), TEN_AM);
+});
+
+test('several moments at once: only the strongest becomes a candidate', async () => {
+  const f = fixture({ start: TEN_AM, canRun: () => false });
+  // He already came back once this morning, so this is an ordinary return (0.75), not the first of the day.
+  f.store.setState('lastReturnAt', TEN_AM - HOUR);
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  await f.mind.run();
+  f.clock.now += 40 * MINUTE;
+  f.mind.observeIdle(400);
+  f.clock.now += 2 * HOUR;
+  f.mind.observeIdle(2);
+  await f.mind.run();
+  const moments = momentsIn(f.urge);
+  assert.deepEqual(moments.map(m => [m.type, m.value]), [['return', 0.75]]);
+  assert.equal(f.store.topics().filter(t => t.key.startsWith('moment:surfaced:')).length, 0);
+  assert.equal(f.store.getState('lastReturnAt'), f.clock.now);
+});
+
+test('subject change, not only category change, triggers the thinker', () => {
+  const f = fixture();
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  f.thinker.triggers.length = 0;
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Dandadan' });
+  assert.deepEqual(f.thinker.triggers.map(([reason]) => reason), ['activity']);
+  assert.equal(f.thinker.triggers[0][1].subject, 'Dandadan');
 });

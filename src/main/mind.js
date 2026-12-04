@@ -6,6 +6,7 @@ const { classifyReaction, standaloneReaction } = require('./mind-reactions');
 const { memoryIntent } = require('./memory-agent');
 const { composeLine } = require('./mind-voice');
 const { topBeliefs } = require('./mind-thinker');
+const { Sessions, pickMoment, strongest } = require('./mind-moments');
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -15,6 +16,12 @@ const REPLY_WINDOW = 10 * MINUTE;
 const EXPLAIN_WINDOW = 15 * MINUTE;
 const RETURN_AWAY = 5 * MINUTE;
 const NEAR_DUPLICATE = 0.9;
+const TITLE_LIMIT = 200;
+const SUBJECT_LIMIT = 120;
+// Closed sessions shorter than this are not recorded.
+const MIN_SESSION = MINUTE;
+// She never speaks about a video or game session while it is running.
+const IMMERSIVE = new Set(['video', 'gaming']);
 // A topic whose line was declined (silence or a near-repeat) is not composed again for this long.
 const COMPOSE_BACKOFF = 30 * MINUTE;
 const KNOWN_LIMIT = 20;
@@ -48,14 +55,19 @@ const isMemoryCommand = text => SIMPLE_MEMORY.test(plain(text).trim()) || memory
 class Mind {
   constructor({ store, thinker, urge, settings, journal, interests, continuity = () => null,
     canRun = () => true, blockedReason = () => '', notify, canBringUp = () => true, codex, local,
-    embedFn = embed, warmVoice = () => {}, now = Date.now }) {
+    embedFn = embed, warmVoice = () => {}, project = () => '', now = Date.now }) {
     Object.assign(this, { store, thinker, urge, settings, journal, interests, continuity, canRun,
-      blockedReason, notify, canBringUp, codex, local, embedFn, warmVoice, now });
+      blockedReason, notify, canBringUp, codex, local, embedFn, warmVoice, project, now });
     this.busy = false; this.closed = false; this.epoch = 0; this.done = Promise.resolve();
     // Bumped only by /mind reset: a thought begun before a reset is never absorbed after it.
     this.resets = 0;
     this.said = []; this.deferredUntil = 0; this.lastRaised = null; this.lastExplanation = null;
-    this.lastCategory = null; this.away = false; this.awaySince = null;
+    this.lastCategory = null; this.lastSubject = null;
+    // Absence and the new-subject limit survive a restart: an absence in progress still ends in a return.
+    this.awaySince = this.restore('awaySince'); this.away = this.awaySince != null;
+    this.lastNewSubjectAt = this.restore('lastNewSubjectAt');
+    // Subject sessions (public: the app reads sessions.current()); moments wait here until the next run.
+    this.sessions = new Sessions({ now }); this.moments = []; this.heldMoments = [];
     // Topic id -> time before which a declined topic is not added to the urge again (in memory only).
     this.composeBackoff = new Map(); this.composer = null;
     // Source key -> signature of the state already fed into the urge.
@@ -79,18 +91,34 @@ class Mind {
   }
   close() { this.closed = true; this.cancel(); }
 
+  restore(key) {
+    try { const value = this.store.getState(key); return Number.isFinite(value) ? value : null; } catch { return null; }
+  }
+  persist(key, value) {
+    if (value != null && !this.enabled()) return;
+    try { this.store.setState(key, value); } catch { /* the in-memory value still holds */ }
+  }
+
   observe(kind, data = {}) {
     if (!this.enabled()) return false;
+    let known = false;
     if (kind === 'activity') {
-      // Titles may only shape the category upstream; they are never stored.
-      data = { app: typeof data.app === 'string' ? data.app.slice(0, 80) : null, category: data.category ?? null };
+      // Full titles are stored (owner's decision, 2026-12-03); upstream drops them for private windows.
+      const subject = typeof data.subject === 'string' && data.subject.trim() ? data.subject.trim().slice(0, SUBJECT_LIMIT) : null;
+      data = { app: typeof data.app === 'string' ? data.app.slice(0, 80) : null, category: data.category ?? null, subject,
+        ...(typeof data.title === 'string' ? { title: data.title.slice(0, TITLE_LIMIT) } : {}) };
+      if (subject && subject !== this.lastSubject) known = this.seen(subject);
     }
     try { this.store.record(kind, data); } catch { return false; }
     if (kind === 'presence' && data.state === 'return' && data.awayMs >= RETURN_AWAY) {
       this.thinker.trigger('return', { awayMs: data.awayMs });
-    } else if (kind === 'activity' && data.category && data.category !== this.lastCategory) {
-      this.lastCategory = data.category;
-      this.thinker.trigger('activity', { category: data.category });
+    } else if (kind === 'activity') {
+      const subjectChanged = data.subject !== this.lastSubject;
+      if (subjectChanged) this.subjectChanged(data, known);
+      if ((data.category && data.category !== this.lastCategory) || (data.subject && subjectChanged)) {
+        this.lastCategory = data.category;
+        this.thinker.trigger('activity', { category: data.category, subject: data.subject });
+      }
     } else if (kind === 'talk' && data.reaction) {
       this.thinker.trigger('reply', { topic: data.topic, reaction: data.reaction });
     } else if (kind === 'told') {
@@ -99,26 +127,106 @@ class Mind {
     return true;
   }
 
+  // Any earlier activity event about this subject (old events without subjects never match).
+  seen(subject) {
+    try { return this.store.events({ kind: 'activity' }).some(e => e.data?.subject === subject); } catch { return true; }
+  }
+
+  // A subject change closes the running session and may be a moment: surfacing, something new, or working on her.
+  subjectChanged({ subject, category }, known) {
+    this.lastSubject = subject;
+    const at = this.now();
+    const closed = this.endSession(this.sessions.activity({ subject, category }));
+    const moments = [pickMoment({ kind: 'surfaced', session: closed })];
+    if (subject) {
+      const fresh = pickMoment({ kind: 'subject', subject, known, lastNewSubjectAt: this.lastNewSubjectAt, at });
+      if (fresh) { this.lastNewSubjectAt = at; this.persist('lastNewSubjectAt', at); }
+      moments.push(fresh, pickMoment({ kind: 'working', subject, project: this.project() }));
+    }
+    this.moments.push(...moments.filter(Boolean));
+  }
+
+  endSession(closed) {
+    if (closed && closed.durationMs >= MIN_SESSION) {
+      try { this.store.record('session', closed); } catch { /* the moment can still use it */ }
+    }
+    return closed;
+  }
+
+  // Away begins at the start of the idle period or at a lock/suspend; the running session ends there.
+  wentAway(since) {
+    this.away = true;
+    if (this.awaySince == null) { this.awaySince = since; this.persist('awaySince', since); }
+    const closed = this.endSession(this.sessions.pause(this.awaySince));
+    this.lastSubject = null;
+    // He is not at the desktop yet: surfacing from that session waits for the return.
+    const surfaced = pickMoment({ kind: 'surfaced', session: closed });
+    if (surfaced) this.heldMoments.push(surfaced);
+  }
+
   // null means no data (locked, suspended, or presence not allowed): away state is left as it is.
   observeIdle(seconds) {
     if (!Number.isFinite(seconds)) return;
     const wasAway = this.away;
-    this.away = seconds >= 300;
-    if (this.away && !wasAway) {
-      this.awaySince = this.now() - seconds * 1000;
+    if (seconds >= 300 && !wasAway) {
+      this.wentAway(this.now() - seconds * 1000);
       this.observe('presence', { state: 'away', awayMs: seconds * 1000 });
-    } else if (wasAway && !this.away) this.returned();
+    } else if (wasAway && seconds < 300) this.returned();
   }
 
-  // Windows session events: unlocking or resuming after being away is a return.
+  // Windows session events: locking or suspending starts an absence; unlocking or resuming after one is a return.
   observeSession(event) {
-    if ((event === 'unlock-screen' || event === 'resume') && this.awaySince != null) this.returned();
+    if (event === 'lock-screen' || event === 'suspend') this.wentAway(this.now());
+    else if ((event === 'unlock-screen' || event === 'resume') && this.awaySince != null) this.returned();
   }
 
   returned() {
-    const awayMs = this.now() - this.awaySince;
-    this.away = false; this.awaySince = null;
+    const at = this.now();
+    const awayMs = at - (this.awaySince ?? at);
+    this.away = false; this.awaySince = null; this.persist('awaySince', null);
     this.observe('presence', { state: 'return', awayMs });
+    const held = this.heldMoments; this.heldMoments = [];
+    if (!this.enabled()) return;
+    let lastReturnAt = null;
+    try { lastReturnAt = this.store.getState('lastReturnAt'); } catch { /* treated as the first return */ }
+    this.moments.push(...held, ...[pickMoment({ kind: 'return', awayMs, at, lastReturnAt })].filter(Boolean));
+    this.persist('lastReturnAt', at);
+  }
+
+  // Moments fired since the last run: only the strongest becomes a candidate (with its knowledge gap).
+  async admitMoments() {
+    const moment = strongest(this.moments);
+    this.moments = [];
+    if (!moment) return;
+    // A dismissed moment gets no new gap either.
+    if (!this.canBringUp(moment.question) ||
+      this.store.topics({ includeSuppressed: true }).some(t => t.suppressed && t.key === moment.key)) return;
+    const subject = moment.facts?.subject ?? null;
+    let gapId = null;
+    try {
+      const gap = this.store.gap({ question: moment.question, subject, value: moment.value, source: 'moment' });
+      // Only an open gap is linked; an answered or dropped one keeps its status.
+      if (gap?.status === 'open') gapId = gap.id;
+    } catch { /* the moment can still be asked */ }
+    await this.admit({ key: moment.key, kind: 'question', urgeKind: 'question', label: moment.question,
+      content: JSON.stringify(moment.facts), value: moment.value, source: 'moment', data: { moment, subject, gapId } });
+  }
+
+  // True when the candidate is about the video or game session that is still running.
+  aboutRunningSession(candidate) {
+    const session = this.sessions.current();
+    if (!session || !IMMERSIVE.has(session.category)) return false;
+    const same = value => typeof value === 'string' && value.trim().toLowerCase() === session.subject.toLowerCase();
+    return same(this.topicById(candidate.topicId)?.label) || same(candidate.data?.subject) ||
+      same(candidate.data?.moment?.facts?.subject);
+  }
+
+  // The strongest ready candidate that is not about a running video or game; skipped ones stay in the urge.
+  pickReady() {
+    const first = this.urge.ready();
+    if (!first || !this.aboutRunningSession(first)) return first;
+    return this.urge.current().filter(c => c.pull >= this.urge.threshold && !this.aboutRunningSession(c))
+      .sort((a, b) => b.pull - a.pull)[0] || null;
   }
 
   hear(text) {
@@ -226,8 +334,9 @@ class Mind {
       if (!this.enabled() || resets !== this.resets) return false;
       if (thought) await this.absorb(thought);
       await this.feedSources();
+      await this.admitMoments();
       if (this.now() < this.deferredUntil) return false;
-      const pick = this.urge.ready();
+      const pick = this.pickReady();
       if (!pick || !this.canRun()) return false;
       const topic = this.topicById(pick.topicId);
       if (!topic || topic.suppressed) { this.urge.drop(pick.topicId); return false; }
@@ -375,6 +484,7 @@ class Mind {
       this.resets++; this.cancel(); this.thinker.clear();
       this.store.clear(); this.urge.clear(); this.fed.clear(); this.composeBackoff.clear();
       this.lastRaised = null; this.lastExplanation = null; this.state.lastInquiry = null;
+      this.moments = []; this.heldMoments = []; this.lastNewSubjectAt = null;
       return { handled: true, text: 'Mind cleared.' };
     }
     return { handled: true, text: 'Use /mind, /mind suppressed, /mind restore <id>, /mind forget <belief id>, or /mind reset.' };
