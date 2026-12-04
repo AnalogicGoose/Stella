@@ -48,7 +48,7 @@ const FOLLOW_UP_LIMIT = 2;
 const KNOWLEDGE_BYTES = 1500;
 const KNOWLEDGE_BELIEFS = 15;
 const ABSENCE_MOMENTS = new Set(['return', 'long-return']);
-// A moment gap never asked within a day is stale: its moment has passed.
+// An open moment gap (asked, then ignored) older than a day is stale: its moment has passed.
 const MOMENT_GAP_TTL = DAY;
 // Thinker candidate kinds mapped onto stored topic kinds.
 const TOPIC_KIND = { question: 'question', share: 'share', want: 'want', offer: 'want', react: 'share' };
