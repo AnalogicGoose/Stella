@@ -125,7 +125,7 @@ may use (duration, subject, time of day) and nothing invented.
 | Back after a long absence | ≥ 6 h, or the first return of the day | a fitting hello + what he got up to | 0.7 |
 | Surfaced from a session | a video/game session of ≥ 20 min ends and he is at the desktop | how it was | 0.6 |
 | New subject | a subject she has never seen | what it is / why he likes it | 0.5 |
-| Working on her | a coding session whose subject is the Stella project | what he is changing | 0.45 |
+| Working on her | a coding session whose subject is the Stella project | what he is changing | 0.55 (tuned so it can surface on its own) |
 
 Values feed the existing urge (`pull = value × weight × novelty × 2`, threshold 1).
 The thresholds and values are starting points; the builder may tune them, documenting
