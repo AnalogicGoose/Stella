@@ -42,7 +42,7 @@ function gapFrom(row) {
 const normalizeQuestion = text => String(text).toLowerCase().replace(/\s+/g, ' ').trim();
 
 // Stella's persistent mind: compact events, weighted topics and beliefs.
-// Never stores transcripts or titles; event data is small JSON only.
+// Never stores transcripts; activity events may carry a capped window title. Event data is small JSON only.
 class MindStore {
   constructor({ file, now = Date.now }) {
     if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });

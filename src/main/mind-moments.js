@@ -11,7 +11,8 @@ const MOMENT_RETURN = Object.freeze({ type: 'return', value: 0.75 });
 const MOMENT_LONG_RETURN = Object.freeze({ type: 'long-return', value: 0.7 });
 const MOMENT_SURFACED = Object.freeze({ type: 'surfaced', value: 0.6 });
 const MOMENT_NEW_SUBJECT = Object.freeze({ type: 'new-subject', value: 0.5 });
-const MOMENT_WORKING = Object.freeze({ type: 'working', value: 0.45 });
+// 0.55 (pull 1.1) so it can surface on its own: the owner asked her to notice when he works on her.
+const MOMENT_WORKING = Object.freeze({ type: 'working', value: 0.55 });
 
 const MIN_AWAY_MS = 20 * MINUTE;
 const LONG_AWAY_MS = 6 * HOUR;
@@ -79,7 +80,8 @@ function pickMoment(input) {
       const def = awayMs >= LONG_AWAY_MS || firstOfDay ? MOMENT_LONG_RETURN : MOMENT_RETURN;
       return {
         ...def,
-        key: `moment:${def.type}:${localDate(at)}`,
+        // Per occurrence: every real absence gets fresh novelty; recentlySaid guards against repetition.
+        key: `moment:${def.type}:${localDate(at)}:${at}`,
         question: def === MOMENT_LONG_RETURN ? 'How has he been, and what did he get up to?' : 'Where was he and how did it go?',
         facts: { awayMs, at },
       };

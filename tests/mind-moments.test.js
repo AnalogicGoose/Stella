@@ -30,7 +30,7 @@ test('moments carry key, question and facts', () => {
   const r = pickMoment({ kind: 'return', awayMs: 2 * H, at, lastReturnAt: at - 3 * H });
   assert.equal(r.question, 'Where was he and how did it go?');
   assert.deepEqual(r.facts, { awayMs: 2 * H, at });
-  assert.equal(r.key, 'moment:return:2026-12-03');
+  assert.equal(r.key, `moment:return:2026-12-03:${at}`);
   const s = pickMoment({ kind: 'surfaced', session: { subject: 'Frieren', category: 'gaming', durationMs: 20 * M } });
   assert.equal(s.key, 'moment:surfaced:Frieren'); assert.equal(s.question, 'How was Frieren?');
   assert.deepEqual(s.facts, { subject: 'Frieren', durationMs: 20 * M }); });
@@ -44,7 +44,7 @@ test('new subject at most once per hour', () => {
   assert.equal(pickMoment({ kind: 'subject', subject: 'Hades', known: true, lastNewSubjectAt: 0, at: 5 * H }), null); });
 test('working on Stella', () => assert.equal(pickMoment({ kind: 'working', subject: 'Stella', project: '' }).type, 'working'));
 test('working matches the selected project case-insensitively, else nothing', () => {
-  assert.equal(pickMoment({ kind: 'working', subject: 'myapp', project: 'MyApp' }).value, 0.45);
+  assert.equal(pickMoment({ kind: 'working', subject: 'myapp', project: 'MyApp' }).value, 0.55);
   assert.equal(pickMoment({ kind: 'working', subject: 'Stella', project: 'MyApp' }), null);
   assert.equal(pickMoment({ kind: 'working', subject: 'other', project: '' }), null); });
 test('sessions close on subject change and pause', () => {

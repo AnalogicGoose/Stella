@@ -55,9 +55,9 @@ const isMemoryCommand = text => SIMPLE_MEMORY.test(plain(text).trim()) || memory
 class Mind {
   constructor({ store, thinker, urge, settings, journal, interests, continuity = () => null,
     canRun = () => true, blockedReason = () => '', notify, canBringUp = () => true, codex, local,
-    embedFn = embed, warmVoice = () => {}, project = () => '', now = Date.now }) {
+    embedFn = embed, warmVoice = () => {}, project = () => '', isFullscreen = () => false, now = Date.now }) {
     Object.assign(this, { store, thinker, urge, settings, journal, interests, continuity, canRun,
-      blockedReason, notify, canBringUp, codex, local, embedFn, warmVoice, project, now });
+      blockedReason, notify, canBringUp, codex, local, embedFn, warmVoice, project, isFullscreen, now });
     this.busy = false; this.closed = false; this.epoch = 0; this.done = Promise.resolve();
     // Bumped only by /mind reset: a thought begun before a reset is never absorbed after it.
     this.resets = 0;
@@ -164,11 +164,16 @@ class Mind {
     if (surfaced) this.heldMoments.push(surfaced);
   }
 
+  // No input while watching a video, playing, or in fullscreen is not an absence.
+  immersed() {
+    return IMMERSIVE.has(this.sessions.current()?.category) || this.isFullscreen() === true;
+  }
+
   // null means no data (locked, suspended, or presence not allowed): away state is left as it is.
   observeIdle(seconds) {
     if (!Number.isFinite(seconds)) return;
     const wasAway = this.away;
-    if (seconds >= 300 && !wasAway) {
+    if (seconds >= 300 && !wasAway && !this.immersed()) {
       this.wentAway(this.now() - seconds * 1000);
       this.observe('presence', { state: 'away', awayMs: seconds * 1000 });
     } else if (wasAway && seconds < 300) this.returned();

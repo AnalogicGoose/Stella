@@ -537,10 +537,11 @@ test('several moments at once: only the strongest becomes a candidate', async ()
   f.store.setState('lastReturnAt', TEN_AM - HOUR);
   f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
   await f.mind.run();
+  // Idle during a video is not an absence, so he steps away by locking the PC mid-episode.
   f.clock.now += 40 * MINUTE;
-  f.mind.observeIdle(400);
+  f.mind.observeSession('lock-screen');
   f.clock.now += 2 * HOUR;
-  f.mind.observeIdle(2);
+  f.mind.observeSession('unlock-screen');
   await f.mind.run();
   const moments = momentsIn(f.urge);
   assert.deepEqual(moments.map(m => [m.type, m.value]), [['return', 0.75]]);
@@ -555,4 +556,45 @@ test('subject change, not only category change, triggers the thinker', () => {
   f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Dandadan' });
   assert.deepEqual(f.thinker.triggers.map(([reason]) => reason), ['activity']);
   assert.equal(f.thinker.triggers[0][1].subject, 'Dandadan');
+});
+
+test('idle while watching a video is not an absence; surfacing still asks how it was', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  for (let i = 1; i <= 8; i++) { f.clock.now += 5 * MINUTE; f.mind.observeIdle(i * 300); }
+  f.mind.observeIdle(2);
+  assert.deepEqual(f.store.events({ kind: 'presence' }), []);
+  assert.equal(f.store.getState('awaySince'), null);
+  await f.mind.run();
+  assert.ok(!spy.candidates.some(c => 'awayMs' in JSON.parse(c.content)), 'no return moment');
+  f.mind.observe('activity', { app: 'code', category: 'coding', subject: 'Blender' });
+  assert.equal(await f.mind.run(), true);
+  const facts = JSON.parse(spy.candidates.at(-1).content);
+  assert.equal(facts.subject, 'Frieren');
+  assert.equal(facts.durationMs, 40 * MINUTE);
+});
+
+test('fullscreen idle is not an absence either', () => {
+  const f = fixture();
+  f.mind.isFullscreen = () => true;
+  f.mind.observeIdle(400);
+  f.mind.observeIdle(2);
+  assert.deepEqual(f.store.events({ kind: 'presence' }), []);
+});
+
+test('two 2-hour absences on the same day both get a spoken return question', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  // Both are ordinary returns (same moment type), so only a per-occurrence key gives the second fresh novelty.
+  f.store.setState('lastReturnAt', TEN_AM - HOUR);
+  for (let i = 0; i < 2; i++) {
+    f.mind.observeIdle(400);
+    f.clock.now += 2 * HOUR;
+    f.mind.observeIdle(2);
+    assert.equal(await f.mind.run(), true, `return ${i + 1}`);
+    f.clock.now += MINUTE;
+  }
+  assert.equal(f.notifications.length, 2);
+  assert.ok(spy.candidates.every(c => 'awayMs' in JSON.parse(c.content)));
 });
