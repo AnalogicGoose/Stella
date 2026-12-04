@@ -518,6 +518,7 @@ autonomy = new Mind({ store: mindStore, urge: new Urge(), settings: rendererConf
   canBringUp, codex: mindCodex, local: mindChat,
   project: () => goals().projects.selected()?.name || '',
   isFullscreen: () => fullscreenState.active,
+  isGaming: () => config.load().gamingMode === true,
   warmVoice: () => tts.warm(),
   notify: (text, { voiceUntil, replyTo } = {}) => {
     if (!overlay || overlay.isDestroyed() || presentation.chatOpen || fullscreenState.active) return false;
@@ -1575,7 +1576,9 @@ function main() {
       const foregroundApp = await foregroundWindow(p);
       if (typeof foregroundApp?.app !== 'string') return;
       // Titles are gated upstream; a sensitive window still counts, with app and category only (subject null).
-      const { category, subject, title } = describeActivity(foregroundApp.app, p.contextTitles ? foregroundApp.title : '', { titles: p.contextTitles });
+      // In Gaming mode an app with no known category is recorded as the game being played.
+      const { category, subject, title } = describeActivity(foregroundApp.app, p.contextTitles ? foregroundApp.title : '',
+        { titles: p.contextTitles, gaming: config.load().gamingMode === true });
       if (subject === lastActivitySubject) return;
       const data = { app: foregroundApp.app, category, subject, ...(p.contextTitles && subject && title ? { title } : {}) };
       if (autonomy.observe('activity', data)) lastActivitySubject = subject;

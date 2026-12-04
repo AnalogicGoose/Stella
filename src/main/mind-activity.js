@@ -65,8 +65,10 @@ function subjectFrom(name, category, title) {
 
 const TERMINALS = new Set(['windowsterminal', 'wt', 'powershell', 'pwsh', 'cmd', 'conhost']);
 
-function describeActivity(app, title, { titles = true } = {}) {
-  const category = activityCategory(app, titles ? title : undefined);
+// In Gaming mode (gaming: true) an app with no known category is the game he is playing.
+function describeActivity(app, title, { titles = true, gaming = false } = {}) {
+  const known = activityCategory(app, titles ? title : undefined);
+  const category = gaming && known === 'other' ? 'gaming' : known;
   const name = normName(app);
   const appLabel = String(app ?? '').trim().replace(/\.exe$/i, '') || null;
   if (isSensitiveTitle(app, title)) return { category, subject: null, title: null };

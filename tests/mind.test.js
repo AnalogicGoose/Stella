@@ -963,3 +963,30 @@ test('I3: 12 minutes on a new anime asks exactly one new-subject question, only 
   assert.deepEqual(newSubjectTopics(f).map(t => t.key), ['moment:new-subject:Dandadan']);
   assert.equal(f.urge.current().filter(c => c.data?.moment?.type === 'new-subject').length, 1);
 });
+
+test('I4: a 40-minute game in Gaming mode, then VS Code, asks how it was', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  let gaming = true;
+  f.mind.isGaming = () => gaming;
+  activity(f, 'eldenring.exe', 'ELDEN RING™', { gaming: true });
+  // No input while playing with a controller is not an absence.
+  for (let i = 1; i <= 8; i++) { f.clock.now += 5 * MINUTE; f.mind.observeIdle(i * 300); }
+  assert.deepEqual(f.store.events({ kind: 'presence' }), []);
+  gaming = false;
+  activity(f, 'Code.exe', 'mind.js - Stella - Visual Studio Code');
+  f.mind.observeIdle(2);
+  assert.equal(await f.mind.run(), true);
+  assert.equal(spy.candidates.at(-1).topic, 'How was ELDEN RING™?');
+});
+
+test('I4: idle during Gaming mode is not away', () => {
+  const f = fixture({ start: TEN_AM });
+  f.mind.isGaming = () => true;
+  f.mind.observeIdle(400);
+  f.clock.now += HOUR;
+  f.mind.observeIdle(3600);
+  f.mind.observeIdle(2);
+  assert.deepEqual(f.store.events({ kind: 'presence' }), []);
+  assert.equal(f.mind.away, false);
+});

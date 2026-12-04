@@ -77,3 +77,13 @@ test('I3: a leading YouTube notification count is not part of the subject', () =
   assert.equal(a.subject, 'Lofi beats');
   assert.equal(b.subject, a.subject);
 });
+
+test('I4: in Gaming mode an unknown foreground app is a game', () => {
+  assert.equal(describeActivity('eldenring.exe', 'ELDEN RING™').category, 'other');
+  const game = describeActivity('eldenring.exe', 'ELDEN RING™', { gaming: true });
+  assert.equal(game.category, 'gaming');
+  assert.equal(game.subject, 'ELDEN RING™');
+  assert.equal(describeActivity('eldenring.exe', '', { titles: false, gaming: true }).category, 'gaming');
+  assert.equal(describeActivity('Code', 'mind.js - Stella - Visual Studio Code', { gaming: true }).category, 'coding');
+  assert.equal(describeActivity('chrome', 'cats - YouTube', { gaming: true }).category, 'video');
+});
