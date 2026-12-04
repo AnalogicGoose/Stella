@@ -85,3 +85,37 @@ test('beliefs update on same text and clear wipes everything', () => {
   s.clear();
   assert.equal(s.beliefs().length + s.events({}).length + s.topics({ includeSuppressed: true }).length, 0);
 });
+
+test('gap upsert, ask, answer; dropped gaps stay dropped', () => {
+  const s = new MindStore({ file: ':memory:' });
+  const g = s.gap({ question: 'What anime is that?', subject: 'Frieren', value: 0.5, source: 'moment' });
+  assert.equal(s.gap({ question: '  what anime is   THAT? ', value: 0.9, source: 'thinker' }).id, g.id);
+  assert.equal(s.setGap(g.id, 'asked').askedCount, 1);
+  s.setGap(g.id, 'dropped');
+  assert.equal(s.gap({ question: 'What anime is that?', value: 1, source: 'thinker' }).status, 'dropped');
+  assert.equal(s.gaps({ status: 'open' }).length, 0);
+});
+
+test('state survives reopening and clear wipes it', t => {
+  const file = path.join(t.tmpdir ?? os.tmpdir(), `mind-state-${process.pid}-${Date.now()}.sqlite`);
+  t.after(() => fs.rmSync(file, { force: true }));
+  let s = new MindStore({ file });
+  assert.equal(s.getState('awaySince'), null);
+  s.setState('awaySince', 123);
+  s.setState('obj', { a: [1, 2] });
+  s.close();
+  s = new MindStore({ file });
+  assert.equal(s.getState('awaySince'), 123);
+  assert.deepEqual(s.getState('obj'), { a: [1, 2] });
+  s.setGap(s.gap({ question: 'q?', value: 1, source: 'moment' }).id, 'asked');
+  s.clear();
+  assert.equal(s.getState('awaySince'), null);
+  assert.equal(s.gaps().length, 0);
+  s.close();
+});
+
+test('session events are accepted', () => {
+  const s = new MindStore({ file: ':memory:' });
+  s.record('session', { subject: 'Frieren', category: 'video', start: 1, end: 2, durationMs: 1 });
+  assert.equal(s.events({ kind: 'session' }).length, 1);
+});

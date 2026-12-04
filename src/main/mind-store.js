@@ -6,8 +6,9 @@ const path = require('node:path');
 
 const DAY = 86_400_000;
 const EVENT_RETENTION_DAYS = 120;
-const EVENT_KINDS = ['presence', 'activity', 'talk', 'told'];
+const EVENT_KINDS = ['presence', 'activity', 'talk', 'told', 'session'];
 const TOPIC_KINDS = ['interest', 'habit', 'question', 'project', 'share', 'want', 'activity'];
+const GAP_STATUSES = ['open', 'asked', 'answered', 'dropped'];
 const MIN_WEIGHT = 0.05;
 const MAX_WEIGHT = 3;
 
@@ -29,6 +30,16 @@ function beliefFrom(row) {
     source: row.source, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
+
+function gapFrom(row) {
+  return row && {
+    id: Number(row.id), question: row.question, subject: row.subject, value: row.value,
+    source: row.source, status: row.status, askedCount: row.asked_count,
+    createdAt: row.created_at, askedAt: row.asked_at, answeredAt: row.answered_at,
+  };
+}
+
+const normalizeQuestion = text => String(text).toLowerCase().replace(/\s+/g, ' ').trim();
 
 // Stella's persistent mind: compact events, weighted topics and beliefs.
 // Never stores transcripts or titles; event data is small JSON only.
@@ -54,6 +65,12 @@ class MindStore {
         data TEXT, confidence REAL NOT NULL, source TEXT NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS gaps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
+        question TEXT NOT NULL, subject TEXT, value REAL NOT NULL, source TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open', asked_count INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, asked_at INTEGER, answered_at INTEGER);
+      CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT);
       `);
   }
 
@@ -128,13 +145,53 @@ class MindStore {
     return Number(this.db.prepare('UPDATE beliefs SET deleted=1 WHERE id=? AND deleted=0').run(id).changes) > 0;
   }
 
+  gap({ question, subject = null, value, source }) {
+    const key = normalizeQuestion(question);
+    // Existing gaps are kept as they are: dropped/answered stay so, open ones keep their first wording.
+    this.db.prepare(`INSERT INTO gaps(key,question,subject,value,source,created_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(key) DO UPDATE SET value=MAX(gaps.value, excluded.value)
+      WHERE gaps.status IN ('open','asked')`)
+      .run(key, question, subject, value, source, this.now());
+    return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE key=?').get(key));
+  }
+
+  gaps({ status } = {}) {
+    const rows = status == null
+      ? this.db.prepare('SELECT * FROM gaps ORDER BY id DESC').all()
+      : this.db.prepare('SELECT * FROM gaps WHERE status=? ORDER BY id DESC').all(status);
+    return rows.map(gapFrom);
+  }
+
+  setGap(id, status) {
+    if (!GAP_STATUSES.includes(status)) throw Error(`Invalid gap status: ${status}`);
+    const at = this.now();
+    if (status === 'asked') {
+      this.db.prepare("UPDATE gaps SET status='asked', asked_count=asked_count+1, asked_at=? WHERE id=?").run(at, id);
+    } else if (status === 'answered') {
+      this.db.prepare("UPDATE gaps SET status='answered', answered_at=? WHERE id=?").run(at, id);
+    } else {
+      this.db.prepare('UPDATE gaps SET status=? WHERE id=?').run(status, id);
+    }
+    return gapFrom(this.db.prepare('SELECT * FROM gaps WHERE id=?').get(id));
+  }
+
+  getState(key) {
+    const row = this.db.prepare('SELECT value FROM state WHERE key=?').get(key);
+    return row ? parse(row.value) : null;
+  }
+
+  setState(key, value) {
+    this.db.prepare('INSERT INTO state(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run(key, json(value));
+  }
+
   prune() {
     const cutoff = this.now() - EVENT_RETENTION_DAYS * DAY;
     return Number(this.db.prepare('DELETE FROM events WHERE at < ?').run(cutoff).changes);
   }
 
   clear() {
-    this.db.exec('DELETE FROM events; DELETE FROM topics; DELETE FROM beliefs; VACUUM;');
+    this.db.exec('DELETE FROM events; DELETE FROM topics; DELETE FROM beliefs; DELETE FROM gaps; DELETE FROM state; VACUUM;');
   }
 
   close() { this.db.close(); }
