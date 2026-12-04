@@ -1,5 +1,7 @@
 # Stella roadmap implementation audit — 2026-11-07
 
+> Update 2026-12-01: timed check-ins, reflection and the quiet trial described here were replaced by Stella's mind. See [MIND.md](MIND.md).
+
 Follow-up: the core project companion is now implemented. See
 [PROJECT-COMPANION.md](PROJECT-COMPANION.md) for selected workspaces, scoped goals,
 user-authored decisions, reported outcomes and observed command-exit receipts.

@@ -1,7 +1,6 @@
 'use strict';
 
-const { BUSY_REPLY } = require('./proactive-conversation');
-
+const BUSY_REPLY = /^(?:i(?:'m| am) busy|give me (?:a|one) minute|can (?:it|this) wait|estoy ocupad[oa]|dame un minuto)$/;
 const IDLE_MS = 15 * 60_000;
 const SCHEMA = { type: 'object', additionalProperties: false, required: ['reply', 'draft'], properties: {
   reply: { type: 'string', minLength: 1, maxLength: 280 },

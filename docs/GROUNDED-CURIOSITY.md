@@ -1,6 +1,13 @@
 # Evidence-backed curiosity
 
-Stella's existing private inquiry engine can now use saved project evidence, in
+> **Update:** Stella's mind ([MIND.md](MIND.md)) now decides when she speaks. The
+> private reflection step, its two-per-hour limit and the six-hour/twenty-four-hour
+> inquiry budgets described below were removed. Project evidence is still collected
+> and reviewable, but inquiries no longer surface on their own: that is a known gap
+> planned for slice 2. Anything below about reflection, budgets or timing is
+> historical.
+
+Stella's existing private inquiry engine can use saved project evidence, in
 addition to its original application-pattern detector. It reuses the existing
 Codex cognition adapter, foreground priority, cancellation and conversation
 scheduler. It adds no background executor, filesystem watcher, screenshot capture
@@ -10,7 +17,7 @@ or transcript archive.
 
 - A recognized test/build receipt with a nonzero exit code creates a private
   question. Two consecutive observed failures of the same command can make it
-  eligible for a brief offer after fresh reflection. Raw command output and an
+  eligible for a brief offer. Raw command output and an
   inferred cause are never recorded.
 - A saved project decision recorded after an active project goal's saved next
   step can raise a tentative planning question. Chronology does not establish
@@ -30,30 +37,23 @@ speculative prose before it can be reused.
 ## Private reasoning and questions
 
 **PC awareness > Grounded curiosity > Learn from project evidence** controls this
-source. It also requires **Memory**, **Recall in conversation**, the agent and
-private reflection to be enabled. Saved project evidence follows its own controls
+source. It also requires **Memory**, **Recall in conversation** and the agent
+to be enabled. Saved project evidence follows its own controls
 independently of the foreground-app context switches. Relevant whole records must
 fit the existing memory prompt budget; an oversized payload is skipped rather than
 truncated. App observation remains controlled by its own permissions.
 
-Private reflection remains limited to two attempts per rolling hour, including
-failures and across restarts. Project evidence has priority over weak app patterns.
-Previous hypotheses remain speculative, not personal memories. Authorized saved
-records and their tentative reviews are sent to OpenAI through the configured
-Codex CLI for reflection; this feature does not switch to Ollama or add tools to
-the background model.
+Project evidence has priority over weak app patterns.
+Previous hypotheses remain speculative, not personal memories. This feature adds
+no tools to any background model.
 
-An unsolicited inquiry needs fresh reviewed evidence, an eligible source and a
-model decision to ask later. It uses the normal conversation opportunity and
-availability checks: no foreground work, locked/suspended session, fullscreen,
-gaming, open chat, active dictation or unavailable presentation. At most one
-inquiry is offered per six hours globally, and a topic cannot repeat within
-twenty-four hours even if its source records change or are deleted. A topic also
-needs fresh evidence; repeating model wording does not create evidence.
+When an inquiry is marked to ask later, the mind treats it as a candidate topic and
+applies its own availability checks (no foreground work, locked/suspended session,
+fullscreen, Gaming mode, open chat or voice, unavailable overlay). Nothing marks
+inquiries that way at the moment.
 
-The app-pattern inquiry detector stays private even if a reflection chooses
-ask_later. Existing ordinary app-context smalltalk still follows the separate
-conversation controls; app repetition is not evidence of a problem or emotion.
+The app-pattern inquiry detector stays private. App repetition is not evidence of
+a problem or emotion.
 
 ## Feedback and review
 

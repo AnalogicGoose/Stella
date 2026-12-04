@@ -5,8 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { CognitiveFoundation } = require('../src/main/cognitive-foundation');
-const { ReflectionEngine } = require('../src/main/cognitive-reflection');
+const { CognitiveFoundation, validateReflection, REFLECTION_SCHEMA } = require('../src/main/cognitive-foundation');
 const reflection = { question: 'What evidence would make help useful?', hypothesis: 'This may be ordinary work.',
   counterpoint: 'App visits alone cannot tell me why.', confidence: 0.3, priority: 0.4, next_step: 'wait' };
 function fixture(t) {
@@ -92,22 +91,12 @@ test('migrates Phase 2 databases without silently replaying an old reflection', 
   assert.equal(f.journal.openQuestions().length, 0);
   f.observe(); assert.equal(f.journal.openQuestions()[0].id, 1);
 });
-test('passes previous hypotheses to inference and rejects a late result after clear', async t => {
-  const f = fixture(t), q = f.observe();
-  f.journal.recordReflection(q.id, reflection, 1); f.advance(7 * 3_600_000); f.observe();
-  let request, finish;
-  const engine = new ReflectionEngine({ journal: f.journal, settings: () => ({}), now: f.now,
-    models: async () => ['qwen3.5:9b'], infer: async input => {
-      request = input; return new Promise(resolve => { finish = resolve; });
-    } });
-  t.after(() => engine.close());
-  const work = engine.run(); await new Promise(resolve => setImmediate(resolve));
-  const context = JSON.parse(request.messages[1].content);
-  assert.equal(context.previousReviews.length, 1);
-  assert.equal(context.evidenceRevision, 2);
-  assert.equal(context.previousReviews[0].reflection.hypothesis, reflection.hypothesis);
-  engine.cancel(); f.journal.clear(); f.advance(31_000); f.observe();
-  finish(JSON.stringify(reflection));
-  assert.equal(await work, false);
-  assert.equal(f.journal.list()[0].reflection, null);
+test('validates reflection shapes and numeric limits', () => {
+  assert.deepEqual(validateReflection(reflection), reflection);
+  for (const invalid of [
+    { ...reflection, confidence: NaN }, { ...reflection, priority: 1.1 },
+    { ...reflection, next_step: 'execute_command' }, { ...reflection, tool: 'shell' },
+    { ...reflection, question: '' }, { ...reflection, hypothesis: 'X'.repeat(321) },
+  ]) assert.throws(() => validateReflection(invalid), /Invalid/);
+  assert.equal(REFLECTION_SCHEMA.additionalProperties, false);
 });

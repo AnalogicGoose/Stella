@@ -51,7 +51,8 @@ async function unload(model) {
 }
 
 // Her answer, streamed: onDelta(piece) as it comes, resolves with all of it.
-async function chat({ model, messages, schema }, onDelta, signal) {
+// keepAlive (Ollama keep_alive, default 0) and numPredict (reply token budget) are optional overrides.
+async function chat({ model, messages, schema, keepAlive = 0, numPredict }, onDelta, signal) {
   if (typeof model !== 'string' || !model || model.endsWith('-cloud')) throw new Error('Choose a local model');
   validateMessages(messages);
   const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000);
@@ -68,7 +69,8 @@ async function chat({ model, messages, schema }, onDelta, signal) {
     .find(([key, value]) => key.endsWith('.context_length') && Number.isSafeInteger(value) && value > 0)?.[1]
     || metadata.details?.context_length;
   const context = Math.min(schema ? 8192 : CHAT_CONTEXT, Number.isSafeInteger(advertised) && advertised > 0 ? advertised : CHAT_CONTEXT);
-  const reply = schema ? 400 : Math.min(CHAT_REPLY, Math.floor(context / 8));
+  const reply = Number.isSafeInteger(numPredict) && numPredict > 0 ? numPredict
+    : schema ? 400 : Math.min(CHAT_REPLY, Math.floor(context / 8));
   if (!schema) messages = packConversation(messages, { context, reply });
   const res = await fetch(`${base()}/api/chat`, {
     method: 'POST',
@@ -80,7 +82,7 @@ async function chat({ model, messages, schema }, onDelta, signal) {
       think: false, // reserve the bounded generation budget for a usable answer
       ...(schema ? { format: schema } : {}),
       stream: true,
-      keep_alive: 0, // release model memory after every reply
+      keep_alive: keepAlive, // by default, release model memory after every reply
       options: { temperature: schema ? 0.2 : 0.65, num_predict: reply, num_ctx: context },
     }),
     signal: deadline,
