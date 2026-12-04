@@ -990,3 +990,35 @@ test('I4: idle during Gaming mode is not away', () => {
   assert.deepEqual(f.store.events({ kind: 'presence' }), []);
   assert.equal(f.mind.away, false);
 });
+
+test('I5: 2 hours idle with a windowed video in front is an absence from the idle start', async () => {
+  const spy = composeSpy();
+  const f = fixture({ codex: spy.codex, start: TEN_AM });
+  f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  f.clock.now += 24 * MINUTE;
+  f.mind.observeIdle(0);
+  const idleStart = f.clock.now;
+  // Polled every 15 minutes while he is gone and the tab stays in front.
+  for (let i = 1; i <= 8; i++) { f.clock.now = idleStart + i * 15 * MINUTE; f.mind.observeIdle((f.clock.now - idleStart) / 1000); }
+  assert.equal(f.mind.away, true);
+  assert.equal(f.mind.awaySince, idleStart);
+  f.clock.now += 15_000;
+  f.mind.observeIdle(2);
+  assert.equal(await f.mind.run(), true);
+  const facts = JSON.parse(spy.candidates.at(-1).content);
+  assert.equal(facts.awayMs, 2 * HOUR + 15_000);
+  const sessions = f.store.events({ kind: 'session' }).map(e => e.data);
+  assert.deepEqual(sessions.map(s => [s.subject, s.durationMs]), [['Frieren', 24 * MINUTE]]);
+});
+
+test('I5: 60 minutes idle during a windowed video is still not away; fullscreen and Gaming mode are uncapped', () => {
+  for (const setup of [() => {}, f => { f.mind.isFullscreen = () => true; }, f => { f.mind.isGaming = () => true; }]) {
+    const f = fixture({ start: TEN_AM });
+    setup(f);
+    f.mind.observe('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+    const limit = f.mind.isFullscreen() || f.mind.isGaming() ? 8 * 60 : 60;
+    for (let m = 5; m <= limit; m += 5) { f.clock.now = TEN_AM + m * MINUTE; f.mind.observeIdle(m * 60); }
+    assert.equal(f.mind.away, false);
+    assert.deepEqual(f.store.events({ kind: 'presence' }), []);
+  }
+});

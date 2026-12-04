@@ -15,6 +15,8 @@ const BUSY_PAUSE = 10;
 const REPLY_WINDOW = 10 * MINUTE;
 const EXPLAIN_WINDOW = 15 * MINUTE;
 const RETURN_AWAY = 5 * MINUTE;
+// Idle this long with a windowed video in front is an absence after all (fullscreen and Gaming mode stay uncapped).
+const WINDOWED_VIDEO_AWAY = 90 * MINUTE;
 const NEAR_DUPLICATE = 0.9;
 const TITLE_LIMIT = 200;
 const SUBJECT_LIMIT = 120;
@@ -212,16 +214,20 @@ class Mind {
     if (surfaced) this.heldMoments.push(surfaced);
   }
 
-  // No input while watching a video, playing, in fullscreen or in Gaming mode is not an absence.
-  immersed() {
-    return IMMERSIVE.has(this.sessions.current()?.category) || this.isFullscreen() === true || this.isGaming() === true;
+  // No input while watching a video, playing, in fullscreen or in Gaming mode is not an absence; for a windowed
+  // video only up to WINDOWED_VIDEO_AWAY of idle.
+  immersed(idleMs = 0) {
+    if (this.isFullscreen() === true || this.isGaming() === true) return true;
+    const category = this.sessions.current()?.category;
+    if (category === 'video') return idleMs < WINDOWED_VIDEO_AWAY;
+    return IMMERSIVE.has(category);
   }
 
   // null means no data (locked, suspended, or presence not allowed): away state is left as it is.
   observeIdle(seconds) {
     if (!Number.isFinite(seconds)) return;
     const wasAway = this.away;
-    if (seconds >= 300 && !wasAway && !this.immersed()) {
+    if (seconds >= 300 && !wasAway && !this.immersed(seconds * 1000)) {
       this.wentAway(this.now() - seconds * 1000);
       this.observe('presence', { state: 'away', awayMs: seconds * 1000 });
     } else if (wasAway && seconds < 300) this.returned();
