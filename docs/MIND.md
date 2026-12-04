@@ -14,10 +14,15 @@ describes what the code does today (slice 1 plus curiosity, slice 2a).
 Compact, timestamped events in `%APPDATA%\Stella\mind.sqlite`:
 
 - **Presence**: you went away (idle for five minutes or more), you came back,
-  and Windows lock, unlock, suspend and resume.
+  and Windows lock, unlock, suspend and resume. Quitting Stella (for example a
+  shutdown overnight) also starts an absence, which ends with your first input
+  after the next startup.
 - **Activity**: which app is in front, a coarse category (coding, browsing,
   video, music, chat, gaming or other) and a short subject (for example the
-  project, show or site). With the Titles switch on, the window title is stored
+  project, show or site). A leading notification count such as "(3)" is not
+  part of the subject, and a PowerShell prompt title ("PS C:\dev\Stella>") gives
+  the folder. In Gaming mode, an app with no known category is recorded as
+  gaming (the game you are playing). With the Titles switch on, the window title is stored
   too, capped at 200 characters. A new event is written whenever the subject
   changes, not only the category.
 - **Sessions**: consecutive activity on one subject, with its start, end and
@@ -25,10 +30,11 @@ Compact, timestamped events in `%APPDATA%\Stella\mind.sqlite`:
   locks. Sessions shorter than a minute are not recorded.
 - **Talk**: metadata only. Who spoke, which topic, how you reacted, how long you
   took, and a word count of what you said.
-- **Told**: facts she believes you told her, and your answers to her questions.
-  An answer is stored with what it is about (an absence, a session or something
-  else), its subject and, for an absence, the away period. A sensitive answer
-  (passwords, health, money) is never stored as a told event.
+- **Told**: your answers to her questions, one event per answer. An answer is
+  stored with what it is about (an absence, a session or something else), its
+  subject, the away period for an absence, and the session's start, end and
+  category for a session. A sensitive answer (passwords, health, money) is never
+  stored as a told event. Told beliefs do not add events of their own.
 
 She also keeps **topics** (things she could bring up, each with a weight that
 rises and falls with your reactions, and a suppressed flag) and **beliefs** about
@@ -99,8 +105,11 @@ with you, or a reaction), up to three knowledge gaps and up to three beliefs. A 
 overlap of 0.9 or more) is skipped.
 
 Away is judged from input idle time (five minutes) and from Windows lock and
-suspend. Idle does not count as away while a video or game session is running
-or a fullscreen window is active, so watching or playing is not an absence.
+suspend. Idle does not count as away while a video or game session is running,
+a fullscreen window is active or Gaming mode is on, so watching or playing is
+not an absence. A windowed video (not fullscreen, not Gaming mode) is the
+exception after 90 minutes of idle: then you count as away from the moment the
+idle started, and the video session ends there.
 
 Thinking pauses while you are talking to her, while she is speaking, while a
 reply window to a spoken check-in is open, during fullscreen and in Gaming mode.
@@ -126,7 +135,8 @@ seconds of her previous one. There is no daily limit.
 **Owner first.** Her first interest is you: what you are doing, what you like
 and what she does not know about you yet. Her own interests come last. At most
 one of her last five spoken lines may be about her own interests (an interest,
-or a thought close to one, with embedding similarity of 0.9 or more); when the
+or a thought close to one's label or question, with embedding similarity of 0.75
+or more); when the
 cap is reached those candidates wait in the urge and other candidates are picked
 instead. She also never raises a video or game session while it is still
 running.
@@ -135,7 +145,9 @@ She speaks only when none of these hold: the session is locked or suspended,
 a fullscreen window is active, a voice or text conversation is open, she is busy
 with something else, the overlay is hidden, you have been idle for five minutes,
 or Gaming mode is on. Saying "not now" or "later" to her line also holds her back
-for ten minutes.
+for ten minutes. After she asks you something (a gap or a moment), she says
+nothing new until you answer or ten minutes pass, so one question is never
+buried under the next.
 
 **Wording.** The line is composed by Codex first. If Codex fails or is
 unavailable, the local `qwen3.5:9b` model writes it, so she stays present. She
@@ -202,14 +214,17 @@ invented.
 | Back after an absence | you return after 20 minutes or more away (idle or locked) | where you were and how it went | 0.75 |
 | Back after a long absence | 6 hours or more, or your first return since 04:00 | how you have been and what you got up to | 0.7 |
 | Surfaced from a session | a video or game session of 20 minutes or more has ended and you are at the desktop | how it was | 0.6 |
-| New subject | a subject she has never seen, at most one an hour | what it is and what you like about it | 0.5 |
+| New subject | a video, game or coding subject she has never seen, once you have stayed on it for 10 minutes; at most one an hour | what it is and what you like about it | 0.5 |
 | Working on her | a coding session on the selected project, or on Stella when none is selected | what you are changing | 0.55 |
 
 Values feed the urge (pull is value x topic weight x novelty x 2, threshold 1).
 The working-on-her moment is 0.55 so it can surface on its own, since you asked
 her to notice when you work on her. Absences under 20 minutes create no moment.
 Return moments fire for every real absence, not once a day; repeats are avoided
-by fresh wording and by what she recently said. Only the strongest moment fired
+by fresh wording and by what she recently said. The composer gets the moment's
+facts with the local weekday and time and the minutes involved, never raw
+timestamps. Moment topics are not listed in "what's on your mind" and are not
+given to the thinker as topics. Only the strongest moment fired
 since the last run becomes a candidate. If you went away during a video or game
 session, her question about it waits until you are back.
 
@@ -220,21 +235,24 @@ Gaming mode and fullscreen still keep her silent.
 
 A gap is a question about you (up to 160 characters) with a subject, a value and
 a status: open, asked, answered or dropped. The thinker produces gaps, and each
-moment creates its own gap per occurrence.
+moment creates its own gap per occurrence, at the moment its line is spoken.
 
 - An open gap is a candidate. Asking it marks it asked. One gap is asked per line.
 - Your reply decides what happens next. An engaged or short reply answers it.
   "Later" has no penalty and reopens it. Ignored, it reopens once; ignored after
   being asked twice, it is dropped. A dismissal drops it.
-- A moment's question that was never asked expires after 24 hours.
+- A moment's question that was ignored is dropped after 24 hours, since its
+  moment has passed. Moment gaps are deleted after 7 days; answered and dropped
+  gaps after 120 days, like events.
 - Moment questions are not shared with chat; only the thinker's open gaps are.
 
 ### How answers become knowledge
 
 When you answer a gap, the answer goes to the thinker as an answer to that
-question, and it records what you told her as told beliefs. A told event with
+question, and it records what you told her as told beliefs. One told event with
 structure is stored as well: the text, what it was about (absence, session or
-other), the subject and, for an absence, when you left and returned. A sensitive
+other), the subject, when you left and returned for an absence, and the
+session's start, end and category for a session. A sensitive
 answer is never stored as a told event, and sensitive beliefs are dropped as
 before. This is the training data for the later rhythm network.
 
@@ -250,12 +268,15 @@ If you reply to a line that built on something she believed with "that's wrong",
 "not quite", "eso no es cierto" and similar short phrases, she forgets the beliefs
 that line used (they are tombstoned and not re-learned from the same text),
 reopens the question and lets the thinker learn what is right. She answers
-"Got it, I had that wrong." in text.
+"Got it, I had that wrong." in text. If the correction goes on with the real
+answer ("eso no es cierto, fui a clase"), she forgets those beliefs and takes
+the rest ("fui a clase") as your answer to her question, with its told event.
+The thinker is always told which question and subject a correction is about.
 
 ### What chat knows
 
 Her normal chat gets a `whatStellaKnows` block: the session you are in now (with
-how many minutes it has lasted), her 15 strongest beliefs (marked told or
+how many minutes it has lasted; a sensitive subject is left out), her 15 strongest beliefs (marked told or
 inferred), her open thinker questions (with a note to ask at most one, and only
 if it fits) and the labels of suppressed topics (never to be brought up). It has
 its own 1500-byte cap, separate from the chat prompt budget: beliefs are trimmed
