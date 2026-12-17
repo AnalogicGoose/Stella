@@ -43,3 +43,21 @@ test('mind calls keep the model warm briefly and session events report returns',
   assert.match(src, /autonomy\.observeSession\(event\); autonomy\.touch\(\); autonomy\.observe\('presence', \{ state: event \}\);/);
   assert.ok(!src.includes('autonomy.observeIdle(null)'));
 });
+
+test('main.js wiring', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  for (const s of ['describeActivity(', 'whatStellaKnows', 'stella-codex-mind', 'mindCodex', 'observeSession(event)']) assert.ok(src.includes(s), s);
+  // Titles are gated upstream and subjects (not categories) decide what is sent.
+  assert.match(src, /describeActivity\([^)]*\{ titles: p\.contextTitles, gaming: config\.load\(\)\.gamingMode === true \}\)/);
+  // In Gaming mode an unknown foreground app counts as a game, and idle while gaming is not an absence.
+  assert.match(src, /isGaming: \(\) => config\.load\(\)\.gamingMode === true/);
+  assert.ok(!src.includes('lastActivityCategory'));
+  // The mind's own Codex client, cancelled on quit; interest collaboration keeps the cognitive one.
+  assert.match(src, /codex: mindCodex/);
+  assert.match(src, /mindBrain\.cancel\(\)/);
+  assert.match(src, /new InterestCollaboration\(\{ interests, infer: inferCognitive/);
+  assert.match(src, /isFullscreen: \(\) => fullscreenState\.active/);
+  assert.match(src, /project: \(\) => goals\(\)\.projects\.selected\(\)\?\.name \|\| ''/);
+  // Gaming mode reads the foreground natively, under the same toggles.
+  assert.match(src, /require\('\.\/native-windows'\)\.context\(/);
+});

@@ -2,9 +2,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { MindStore } = require('../src/main/mind-store');
-const { Thinker, THOUGHT_SCHEMA } = require('../src/main/mind-thinker');
+const { Thinker, THOUGHT_SCHEMA, SYSTEM, validate } = require('../src/main/mind-thinker');
 
-const EMPTY = JSON.stringify({ candidates: [], beliefs: [] });
+const EMPTY = JSON.stringify({ candidates: [], beliefs: [], gaps: [] });
 const make = (over = {}) => new Thinker({ store: new MindStore({ file: ':memory:' }), ready: async () => true,
   paused: () => false, chat: async () => EMPTY, ...over });
 
@@ -12,7 +12,7 @@ test('ten rapid triggers produce one thought, then the 60 s gap holds', async ()
   let now = 0, calls = 0;
   const th = new Thinker({ store: new MindStore({ file: ':memory:' }), now: () => now,
     ready: async () => true, paused: () => false,
-    chat: async () => { calls++; return JSON.stringify({ candidates: [], beliefs: [] }); } });
+    chat: async () => { calls++; return JSON.stringify({ candidates: [], beliefs: [], gaps: [] }); } });
   for (let i = 0; i < 10; i++) th.trigger('activity', { category: i % 2 ? 'coding' : 'browsing' });
   await th.step(); th.trigger('activity', { category: 'video' });
   now += 30_000; assert.equal(await th.step(), null);
@@ -37,7 +37,7 @@ test('suppressed topic labels are sent as off-limits', async () => {
   store.suppress(store.topic({ key: 'k', kind: 'interest', label: 'night market' }).id, null);
   let sent;
   const th = new Thinker({ store, ready: async () => true, paused: () => false,
-    chat: async req => { sent = JSON.parse(req.messages.at(-1).content); return JSON.stringify({ candidates: [], beliefs: [] }); } });
+    chat: async req => { sent = JSON.parse(req.messages.at(-1).content); return JSON.stringify({ candidates: [], beliefs: [], gaps: [] }); } });
   th.trigger('quiet'); await th.step();
   assert.deepEqual(sent.suppressed, ['night market']);
 });
@@ -59,7 +59,7 @@ test('request carries the schema, the system prompt and non-suppressed topics on
 });
 test('valid thought is returned and clears triggers', async () => {
   const thought = { candidates: [{ kind: 'question', topic: 'chess', content: 'How did the game go?', value: 0.7 }],
-    beliefs: [{ text: 'He plays chess at night', confidence: 0.6, source: 'inferred' }] };
+    beliefs: [{ text: 'He plays chess at night', confidence: 0.6, source: 'inferred' }], gaps: [] };
   let now = 0, calls = 0;
   const th = make({ now: () => now, chat: async () => { calls++; return JSON.stringify(thought); } });
   th.trigger('return');
@@ -74,7 +74,7 @@ test('failed or invalid thoughts keep triggers for the next step; lastThoughtAt 
   assert.equal(await th.step(), null);
   assert.equal(th.lastThoughtAt, 5);
   now += 61_000; mode = 'ok';
-  assert.deepEqual(await th.step(), { candidates: [], beliefs: [] });
+  assert.deepEqual(await th.step(), { candidates: [], beliefs: [], gaps: [] });
   assert.equal(calls, 2);
 });
 test('ready rejecting never throws', async () => {
@@ -85,15 +85,15 @@ test('ready rejecting never throws', async () => {
 test('strict validation rejects extra keys, bad enums, ranges, lengths and control chars', async () => {
   const c = { kind: 'ask', topic: 't', content: 'c', value: 0.5 };
   const bad = [
-    { candidates: [{ ...c, kind: 'ask' }], beliefs: [] },
-    { candidates: [{ ...c, kind: 'share', extra: 1 }], beliefs: [] },
-    { candidates: [{ ...c, kind: 'share', value: 1.5 }], beliefs: [] },
-    { candidates: [{ ...c, kind: 'share', topic: 'x'.repeat(81) }], beliefs: [] },
-    { candidates: [{ ...c, kind: 'share', content: 'a\u0007b' }], beliefs: [] },
-    { candidates: Array(4).fill({ ...c, kind: 'share' }), beliefs: [] },
-    { candidates: [], beliefs: [{ text: 't', confidence: 2, source: 'told' }] },
-    { candidates: [], beliefs: [{ text: 't', confidence: 0.5, source: 'guess' }] },
-    { candidates: [], beliefs: [], more: 1 },
+    { candidates: [{ ...c, kind: 'ask' }], beliefs: [], gaps: [] },
+    { candidates: [{ ...c, kind: 'share', extra: 1 }], beliefs: [], gaps: [] },
+    { candidates: [{ ...c, kind: 'share', value: 1.5 }], beliefs: [], gaps: [] },
+    { candidates: [{ ...c, kind: 'share', topic: 'x'.repeat(81) }], beliefs: [], gaps: [] },
+    { candidates: [{ ...c, kind: 'share', content: 'a\u0007b' }], beliefs: [], gaps: [] },
+    { candidates: Array(4).fill({ ...c, kind: 'share' }), beliefs: [], gaps: [] },
+    { candidates: [], beliefs: [{ text: 't', confidence: 2, source: 'told' }], gaps: [] },
+    { candidates: [], beliefs: [{ text: 't', confidence: 0.5, source: 'guess' }], gaps: [] },
+    { candidates: [], beliefs: [], gaps: [], more: 1 },
   ];
   for (const value of bad) {
     const th = make({ chat: async () => JSON.stringify(value) });
@@ -146,4 +146,52 @@ test('pausing while the model is being readied means no model call', async () =>
   th.trigger('return');
   assert.equal(await th.step(), null);
   assert.equal(calls, 0);
+});
+
+test('gaps are validated and returned', () => {
+  const v = validate({ candidates: [], beliefs: [], gaps: [{ question: 'What game is he playing?', subject: '', value: 0.6 }] });
+  assert.equal(v.gaps[0].question, 'What game is he playing?');
+  assert.equal(v.gaps[0].subject, null);
+  assert.equal(v.gaps[0].value, 0.6);
+});
+test('a thought without gaps is invalid', () => assert.throws(() => validate({ candidates: [], beliefs: [] })));
+test('invalid gaps are rejected', () => {
+  const g = { question: 'q', subject: 's', value: 0.5 };
+  for (const gaps of [Array(4).fill(g), [{ ...g, question: 'x'.repeat(161) }], [{ ...g, subject: 'x'.repeat(81) }],
+    [{ ...g, value: 2 }], [{ ...g, extra: 1 }], [{ ...g, question: '' }]])
+    assert.throws(() => validate({ candidates: [], beliefs: [], gaps }));
+});
+test('prompt carries session, open gaps and project questions', async () => {
+  const store = new MindStore({ file: ':memory:' });
+  store.gap({ key: 'g1', question: 'What game is he playing?', subject: 'games', value: 0.5, source: 'thought' });
+  let sent;
+  const th = new Thinker({ store, ready: async () => true, paused: () => false,
+    context: () => ({ session: { subject: 'Frieren', category: 'video', startedAt: 5 },
+      inquiries: [{ question: 'Why did the build fail?', subject: 'Stella' }] }),
+    chat: async req => { sent = JSON.parse(req.messages.at(-1).content); return EMPTY; } });
+  th.trigger('quiet'); await th.step();
+  assert.equal(sent.now.subject, 'Frieren');
+  assert.equal(sent.openGaps.length, 1);
+  assert.equal(sent.projectQuestions.length, 1);
+});
+test('prompt tolerates a context with no fields', () => {
+  const th = make({ context: () => ({}) });
+  const p = JSON.parse(th.prompt([['quiet']]));
+  assert.deepEqual(p.openGaps, []); assert.deepEqual(p.projectQuestions, []);
+});
+test('system prompt puts the owner first', () => assert.match(SYSTEM, /Your first interest is the owner/));
+test('moment gaps are not listed as open gaps for the thinker', () => {
+  const store = new MindStore({ file: ':memory:' });
+  store.gap({ question: 'What game is he playing?', subject: 'games', value: 0.5, source: 'thinker' });
+  store.gap({ question: 'Where was he and how did it go?', value: 0.75, source: 'moment', key: 'moment:return:1' });
+  store.gap({ question: 'Where was he and how did it go?', value: 0.75, source: 'moment', key: 'moment:return:2' });
+  const th = new Thinker({ store, chat: async () => EMPTY, ready: async () => true, paused: () => false });
+  assert.deepEqual(JSON.parse(th.prompt([['quiet']])).openGaps, ['What game is he playing?']);
+});
+test('minor 1: moment topics are left out of the thinker topic list', () => {
+  const store = new MindStore({ file: ':memory:' });
+  store.topic({ key: 'share:chess', kind: 'share', label: 'chess' });
+  store.topic({ key: 'moment:return:2026-12-03:1', kind: 'question', label: 'Where was he and how did it go?' });
+  const th = new Thinker({ store, chat: async () => EMPTY, ready: async () => true, paused: () => false });
+  assert.deepEqual(JSON.parse(th.prompt([['quiet']])).topics.map(t => t.label), ['chess']);
 });

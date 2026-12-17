@@ -85,3 +85,126 @@ test('beliefs update on same text and clear wipes everything', () => {
   s.clear();
   assert.equal(s.beliefs().length + s.events({}).length + s.topics({ includeSuppressed: true }).length, 0);
 });
+
+test('gap upsert, ask, answer; dropped gaps stay dropped', () => {
+  const s = new MindStore({ file: ':memory:' });
+  const g = s.gap({ question: 'What anime is that?', subject: 'Frieren', value: 0.5, source: 'moment' });
+  assert.equal(s.gap({ question: '  what anime is   THAT? ', value: 0.9, source: 'thinker' }).id, g.id);
+  assert.equal(s.setGap(g.id, 'asked').askedCount, 1);
+  s.setGap(g.id, 'dropped');
+  assert.equal(s.gap({ question: 'What anime is that?', value: 1, source: 'thinker' }).status, 'dropped');
+  assert.equal(s.gaps({ status: 'open' }).length, 0);
+});
+
+test('state survives reopening and clear wipes it', t => {
+  const file = path.join(t.tmpdir ?? os.tmpdir(), `mind-state-${process.pid}-${Date.now()}.sqlite`);
+  t.after(() => fs.rmSync(file, { force: true }));
+  let s = new MindStore({ file });
+  assert.equal(s.getState('awaySince'), null);
+  s.setState('awaySince', 123);
+  s.setState('obj', { a: [1, 2] });
+  s.close();
+  s = new MindStore({ file });
+  assert.equal(s.getState('awaySince'), 123);
+  assert.deepEqual(s.getState('obj'), { a: [1, 2] });
+  s.setGap(s.gap({ question: 'q?', value: 1, source: 'moment' }).id, 'asked');
+  s.clear();
+  assert.equal(s.getState('awaySince'), null);
+  assert.equal(s.gaps().length, 0);
+  s.close();
+});
+
+test('session events are accepted', () => {
+  const s = new MindStore({ file: ':memory:' });
+  s.record('session', { subject: 'Frieren', category: 'video', start: 1, end: 2, durationMs: 1 });
+  assert.equal(s.events({ kind: 'session' }).length, 1);
+});
+
+test('a gap with an occurrence key gets its own row even for the same question', () => {
+  const s = new MindStore({ file: ':memory:' });
+  const first = s.gap({ question: 'Where was he and how did it go?', value: 0.75, source: 'moment', key: 'moment:return:1' });
+  s.setGap(first.id, 'answered');
+  const second = s.gap({ question: 'Where was he and how did it go?', value: 0.75, source: 'moment', key: 'moment:return:2' });
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.status, 'open');
+  assert.equal(second.occurrence, 'moment:return:2');
+  assert.equal(s.gap({ question: 'Where was he and how did it go?', value: 0.9, source: 'moment', key: 'moment:return:2' }).id, second.id);
+  // Gaps without a key still upsert by question and never collide with keyed rows.
+  const plain = s.gap({ question: 'Where was he and how did it go?', value: 0.5, source: 'thinker' });
+  assert.ok(![first.id, second.id].includes(plain.id));
+  assert.equal(s.gap({ question: 'where was he and how did it go?', value: 0.5, source: 'thinker' }).id, plain.id);
+});
+
+test('an existing database without the occurrence column is migrated', t => {
+  const file = path.join(t.tmpdir ?? os.tmpdir(), `mind-gaps-${process.pid}-${Date.now()}.sqlite`);
+  t.after(() => fs.rmSync(file, { force: true }));
+  const { DatabaseSync } = require('node:sqlite');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE gaps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
+    question TEXT NOT NULL, subject TEXT, value REAL NOT NULL, source TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open', asked_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, asked_at INTEGER, answered_at INTEGER);
+    INSERT INTO gaps(key,question,value,source,created_at) VALUES ('old?','Old?',0.5,'thinker',1);`);
+  old.close();
+  const s = new MindStore({ file });
+  assert.equal(s.gaps().length, 1);
+  const g = s.gap({ question: 'Old?', value: 0.5, source: 'moment', key: 'moment:x:1' });
+  assert.equal(g.occurrence, 'moment:x:1');
+  assert.equal(s.gaps().length, 2);
+  s.close();
+  // Opening again does not fail on the existing column.
+  new MindStore({ file }).close();
+});
+
+test('hasActivitySubject finds an earlier activity event by subject', () => {
+  const s = new MindStore({ file: ':memory:' });
+  assert.equal(s.hasActivitySubject('Frieren'), false);
+  s.record('activity', { app: 'firefox', category: 'video', subject: 'Frieren' });
+  s.record('session', { subject: 'Dandadan', durationMs: 1 });
+  s.record('activity', { app: 'code', category: 'coding' });
+  assert.equal(s.hasActivitySubject('Frieren'), true);
+  assert.equal(s.hasActivitySubject('Dandadan'), false, 'only activity events count');
+  assert.equal(s.hasActivitySubject('frieren'), false, 'exact match');
+});
+
+test('unask undoes an ask without touching other statuses', () => {
+  const s = new MindStore({ file: ':memory:' });
+  const g = s.gap({ question: 'What game is he playing?', value: 0.5, source: 'thinker' });
+  s.setGap(g.id, 'asked');
+  const back = s.unask(g.id);
+  assert.equal(back.status, 'open');
+  assert.equal(back.askedCount, 0);
+  assert.equal(s.unask(g.id).askedCount, 0, 'an open gap is left as it is');
+  s.setGap(g.id, 'asked'); s.setGap(g.id, 'answered');
+  assert.equal(s.unask(g.id).status, 'answered');
+  // setGap keeps its behaviour: open does not change the count.
+  const h = s.gap({ question: 'Other?', value: 0.5, source: 'thinker' });
+  s.setGap(h.id, 'asked');
+  assert.equal(s.setGap(h.id, 'open').askedCount, 1);
+});
+
+test('minor 2: getGap reads one gap; prune deletes old settled gaps and old moment gaps', () => {
+  const DAY = 86_400_000;
+  let now = 1_000 * DAY;
+  const s = new MindStore({ file: ':memory:', now: () => now });
+  const answered = s.gap({ question: 'Answered long ago?', value: 0.5, source: 'thinker' });
+  s.setGap(answered.id, 'asked'); s.setGap(answered.id, 'answered');
+  const dropped = s.gap({ question: 'Dropped long ago?', value: 0.5, source: 'thinker' });
+  s.setGap(dropped.id, 'dropped');
+  const open = s.gap({ question: 'Still open?', value: 0.5, source: 'thinker' });
+  const moment = s.gap({ question: 'Where was he?', value: 0.75, source: 'moment', key: 'moment:return:old' });
+  assert.equal(s.getGap(open.id).question, 'Still open?');
+  assert.equal(s.getGap(9999), null);
+  now += 8 * DAY;
+  const recentMoment = s.gap({ question: 'Where was he?', value: 0.75, source: 'moment', key: 'moment:return:new' });
+  s.prune();
+  assert.equal(s.getGap(moment.id), null, 'moment gaps older than 7 days go');
+  assert.ok(s.getGap(recentMoment.id));
+  assert.ok(s.getGap(answered.id), 'settled gaps are kept for 120 days');
+  now += 120 * DAY;
+  s.prune();
+  assert.equal(s.getGap(answered.id), null);
+  assert.equal(s.getGap(dropped.id), null);
+  assert.ok(s.getGap(open.id), 'open thinker gaps are kept');
+});
