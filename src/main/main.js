@@ -31,6 +31,7 @@ const { layoutTarget } = require('./guide-session');
 const { GuideTargets } = require('./guide-targets');
 const { layoutScene } = require('./guide-scene');
 const { createGuideLayer } = require('./guide-layer');
+const { createPanelManager } = require('./panel-manager');
 const { GuideSession } = require('./guide-session');
 const { WalkthroughController } = require('./walkthrough-controller');
 const { ExclusiveFullscreenGate, exclusiveFullscreen } = require('./exclusive-fullscreen');
@@ -384,7 +385,18 @@ const walkthroughs = new WalkthroughController({ targets: guideTargets, layer: g
     finally { decisionBrain.reset(); }
   } });
 guideLayer.onCardAction((displayId, id) => walkthroughs.cardAction(displayId, id));
-app.on('before-quit', () => { walkthroughs.stop(); guide.clear('quit'); });
+// Her free-standing panels (stella_panel), opened on her display. beside-window uses the foreground window unless it is
+// one of hers. Links go through the same public-https check as chat links (set once the app is ready).
+let openPanelLink = async () => ({ ok: false, error: 'Links are not ready yet.' });
+const panels = createPanelManager({ BrowserWindow, screen, display: () => targetDisplay(),
+  foreground: () => {
+    const fg = require('./native-windows').foregroundBounds();
+    if (!fg || fg.pid === process.pid || fg.width <= 0 || fg.height <= 0) return null;
+    return screen.screenToDipRect(null, { x: fg.x, y: fg.y, width: fg.width, height: fg.height });
+  },
+  openLink: url => openPanelLink(url),
+  preload: path.join(__dirname, '..', 'panel-preload.js') });
+app.on('before-quit', () => { walkthroughs.stop(); guide.clear('quit'); panels.clear(); });
 const currentContext = text => {
   const p = permissions(agentConfig().privacy);
   const savedContinuity = goals().continuity.context();
@@ -402,7 +414,7 @@ const currentContext = text => {
   recentTasks: actions.grounding({ includeApps: false }) };
 };
 const brainTools = new CodexTools({ settings: agentConfig, resolveLanguage: resolveLang, context: pcContext,
-  screen: screenAccess, accessibility, guide, walkthroughs, highlight: process.platform === 'win32' ? highlight.show : null, closeApp: closeRequestedApp,
+  screen: screenAccess, accessibility, guide, walkthroughs, panels, highlight: process.platform === 'win32' ? highlight.show : null, closeApp: closeRequestedApp,
   body: bodyAction, activity: event => sendAgentActivity(event),
   actions, store: memory, goals, curiosity: () => curiosity, state: settingsState, patch: updateConfig, confirm: confirmMemory });
 // Stella animates what her agent does: Stella's tools (above) and the AI's own built-in ones (below).
@@ -838,6 +850,7 @@ function onFullscreen(active) {
   const revision = fullscreenState.revision + 1;
   fullscreenState = { active, revision };
   exclusiveGate.onFullscreen(active); // a new game session may hear the borderless suggestion again
+  panels.setPaused(active || config.load().gamingMode === true);
   // Going fullscreen ends a conversation that was already open, a "Hey Stella" one too (the video's own audio would
   // otherwise keep it, and her window, alive). "Hey Stella" said in fullscreen still starts one. The hide below folds her.
   if (active) { autonomy?.cancel(); if (!['wake', 'commands'].includes(speech.current?.mode)) speech.cancel(); voiceSession = false; tts.cancel(); }
@@ -940,6 +953,7 @@ function updateConfig(patch) {
     brain.reset({ keepRecent: !revokedRecall && !['systemAccess', 'screenAwareness', 'codexExecutable'].some(changes) });
   }
   if (patch.gamingMode === true || patch.screenAwareness === false) { walkthroughs.stop(); guide.clear('paused'); }
+  if (changes('gamingMode')) panels.setPaused(patch.gamingMode === true || fullscreenState.active);
   if (patch.gamingMode === true && !['wake', 'commands'].includes(speech.current?.mode)) speech.cancel();
   if (patch.gamingMode === true
       || ['muted', 'volume', 'ttsEnabled', 'speakTypedReplies', 'proactiveVoice', 'ttsEngine', 'ttsPython', 'ttsModel', 'ttsReference', 'ttsReferenceText', 'ttsDevice'].some(changes)) tts.cancel();
@@ -1248,6 +1262,7 @@ function registerIpc() {
   });
   ipcMain.handle('config:get', () => rendererConfig());
   const openLink = createLinkOpener({ publicUrl, openUrl: (url, browser) => desktop.openUrl(url, browser) });
+  openPanelLink = openLink;
   ipcMain.handle('link:open', (event, url) => {
     if (event.sender !== overlay?.webContents) throw Error('Overlay required.');
     return openLink(url);

@@ -33,7 +33,7 @@ const AGENT = {
   stella_curiosity_lookup: 'swirlOut', stella_settings_read: 'swirlOut', stella_saved_work: 'swirlOut',
   stella_daily_review: 'swirlOut',
   stella_approval: 'approval',
-  stella_settings_change: 'pulse', stella_routines_delete: 'pulse', stella_body: 'pulse',
+  stella_settings_change: 'pulse', stella_routines_delete: 'pulse', stella_body: 'pulse', stella_panel: 'pulse',
 };
 
 // The AI's own built-in tools (src/main/native-activity.js).

@@ -1,0 +1,125 @@
+/* Stella's panels: an opaque frameless window (Windows 11 rounds it and draws the shadow) holding one Orbit surface. */
+html, body {
+  margin: 0;
+  height: auto;
+  background: #100e2c;
+  overflow: hidden;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  max-height: 100vh;
+  box-sizing: border-box;
+  border-radius: 0;
+  box-shadow: none;
+  animation: panel-in 160ms ease-out both;
+}
+
+.panel__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 40px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--st-line);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.panel__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st-gold);
+  box-shadow: 0 0 6px var(--st-gold);
+}
+.panel__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 700 14px/20px var(--st-font);
+  letter-spacing: .01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.panel__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--st-muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.panel__icon:hover { background: rgba(185, 164, 245, .14); color: var(--st-text); }
+.panel__icon:focus-visible { outline: 2px solid var(--st-gold); outline-offset: 1px; }
+#pin[aria-pressed='true'] { color: var(--st-gold); }
+
+.panel__content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+  outline: none;
+}
+.panel-block + .panel-block { margin-top: 14px; }
+
+.panel-text {
+  font: 500 14px/21px var(--st-font);
+  overflow-wrap: anywhere;
+}
+.panel-text p, .panel-text ul { margin: 0 0 8px; }
+.panel-text > :last-child { margin-bottom: 0; }
+.panel-text ul { padding-left: 20px; }
+.panel-text code { font: 13px var(--st-mono); color: var(--st-gold); }
+.panel-text pre {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: rgba(8, 7, 28, .6);
+  font: 12.5px/18px var(--st-mono);
+}
+.panel-text a { color: var(--st-link); cursor: pointer; }
+
+.panel-steps { margin: 0; padding: 0; list-style: none; }
+.panel-steps li { display: flex; gap: 10px; margin-bottom: 8px; font: 500 14px/20px var(--st-font); }
+.panel-steps li:last-child { margin-bottom: 0; }
+.panel-steps__n {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(246, 220, 156, .9);
+  color: var(--st-ink);
+  font: 700 11px/1 var(--st-font);
+}
+.panel-steps__text { min-width: 0; overflow-wrap: anywhere; }
+
+.panel-table-wrap { overflow-x: auto; }
+.panel-table { width: 100%; border-collapse: collapse; font: 400 13px/18px var(--st-font); }
+.panel-table th, .panel-table td {
+  padding: 5px 10px 5px 0;
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--st-line);
+  overflow-wrap: anywhere;
+}
+.panel-table th { color: var(--st-gold); font-weight: 600; border-bottom-color: rgba(185, 164, 245, .4); }
+
+@keyframes panel-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .panel { animation: none; } }
+@media (forced-colors: active) {
+  .panel__dot { forced-color-adjust: none; }
+  .panel-table th, .panel-table td { border-bottom-color: CanvasText; }
+}
