@@ -5,10 +5,10 @@
 <p>She floats beside your work, talks with you, remembers what you choose,<br>and helps on your PC when you ask.</p>
 
 [![CI](https://github.com/AnalogicGoose/Stella/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/AnalogicGoose/Stella/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-a9a2ff)](LICENSE)
-![Windows x64](https://img.shields.io/badge/Windows-x64-6e7bff)
-![Version](https://img.shields.io/github/package-json/v/AnalogicGoose/Stella/development?label=version&color=e9a3c4)
-![Electron](https://img.shields.io/badge/Electron-desktop-47848f)
+[![License: MIT](https://img.shields.io/badge/license-MIT-a9a2ff?style=flat&labelColor=1D1D1F&color=0071E3)](LICENSE)
+![Windows x64](https://img.shields.io/badge/Windows-x64-6e7bff?style=flat&labelColor=1D1D1F&color=0071E3)
+![Version](https://img.shields.io/github/package-json/v/AnalogicGoose/Stella/development?label=version&style=flat&labelColor=1D1D1F&color=0071E3)
+![Electron](https://img.shields.io/badge/Electron-desktop-47848f?style=flat&labelColor=1D1D1F&color=0071E3)
 
 [Quick start](#quick-start) · [What she can do](#what-she-can-do) · [Privacy](#privacy-and-control) · [Docs](#documentation) · [Français](README.fr.md)
 
