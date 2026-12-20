@@ -5,8 +5,8 @@
 <p>Elle flotte à côté de votre travail, discute avec vous, retient ce que vous choisissez<br>et vous aide sur votre PC quand vous le demandez.</p>
 
 [![CI](https://github.com/AnalogicGoose/Stella/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/AnalogicGoose/Stella/actions/workflows/ci.yml)
-[![Licence : MIT](https://img.shields.io/badge/licence-MIT-a9a2ff)](LICENSE)
-![Windows x64](https://img.shields.io/badge/Windows-x64-6e7bff)
+[![Licence : MIT](https://img.shields.io/badge/licence-MIT-a9a2ff?style=flat&labelColor=1D1D1F&color=0071E3)](LICENSE)
+![Windows x64](https://img.shields.io/badge/Windows-x64-6e7bff?style=flat&labelColor=1D1D1F&color=0071E3)
 
 [Démarrage rapide](#démarrage-rapide) · [Ce qu’elle sait faire](#ce-quelle-sait-faire) · [Confidentialité](#confidentialité-et-contrôle) · [English](README.md)
 
